@@ -42,8 +42,10 @@ const images: MediaModelsView = {
     ],
     selected: { credentialId: "key", modelId: "lab/draw" },
     pinned: true,
+    primary: { credentialId: "key", modelId: "lab/draw" },
+    backups: [],
   },
-  video: { options: [], selected: null },
+  video: { options: [], selected: null, pinned: false, primary: null, backups: [] },
 };
 
 let host: HTMLDivElement;
@@ -73,11 +75,15 @@ afterEach(async () => {
   vi.resetAllMocks();
 });
 
-it("offers only the media a connection makes, and saves the chosen model", async () => {
+it("offers only the media a connection makes, and saves the chosen primary model", async () => {
   models.media.mockResolvedValue(images);
   models.setMedia.mockResolvedValue({
     ...images,
-    image: { ...images.image, selected: { credentialId: "key", modelId: "lab/sketch" } },
+    image: {
+      ...images.image,
+      selected: { credentialId: "key", modelId: "lab/sketch" },
+      primary: { credentialId: "key", modelId: "lab/sketch" },
+    },
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
@@ -98,11 +104,15 @@ it("offers only the media a connection makes, and saves the chosen model", async
   await act(async () => sketch!.click());
   await act(flush);
   expect(models.setMedia).toHaveBeenCalledWith(
-    expect.objectContaining({ role: "image", credentialId: "key", modelId: "lab/sketch" }),
+    expect.objectContaining({
+      role: "image",
+      primary: { credentialId: "key", modelId: "lab/sketch" },
+      backups: [],
+    }),
   );
 });
 
-it("shows fallback guidance and connected providers without a Match switch or limit inputs", async () => {
+it("defaults slot 1 to Same as bot's model and lets the user add and reorder fallbacks", async () => {
   models.media.mockResolvedValue({
     image: {
       options: [
@@ -116,15 +126,19 @@ it("shows fallback guidance and connected providers without a Match switch or li
         {
           credentialId: "c2",
           modelId: "gpt-6.1-sol",
-          label: "Codex",
+          label: "ChatGPT Image",
           provider: "openai-codex",
           connectionLabel: "ChatGPT",
         },
       ],
       selected: { credentialId: "c1", modelId: "grok-imagine-image-2.0" },
+      pinned: false,
+      primary: null,
+      backups: [{ credentialId: "c1", modelId: "grok-imagine-image-2.0" }],
     },
-    video: { options: [], selected: null },
+    video: { options: [], selected: null, pinned: false, primary: null, backups: [] },
   });
+  models.setMedia.mockResolvedValue(images);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root.render(
@@ -136,5 +150,27 @@ it("shows fallback guidance and connected providers without a Match switch or li
   await act(flush);
   expect(host.querySelector('[role="switch"]')).toBeNull();
   expect(host.querySelector('input[type="number"]')).toBeNull();
-  expect(host.textContent).toContain("Connected: xAI, ChatGPT.");
+  expect(host.querySelector('[data-testid="model-role-default"]')?.textContent).toContain(
+    "Same as bot’s model",
+  );
+  expect(host.querySelector('[data-testid="model-role-row-2"]')?.textContent).toContain(
+    "Grok Imagine",
+  );
+  const addButton = host.querySelector<HTMLButtonElement>('button[aria-label="Add fallback"]')!;
+  await act(async () => addButton.click());
+  const codex = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (option) => option.textContent === "ChatGPT Image",
+  );
+  await act(async () => codex!.click());
+  await act(flush);
+  expect(models.setMedia).toHaveBeenCalledWith({
+    role: "image",
+    primary: null,
+    backups: [
+      { credentialId: "c1", modelId: "grok-imagine-image-2.0" },
+      { credentialId: "c2", modelId: "gpt-6.1-sol" },
+    ],
+    expectedUserId: "u",
+    scope: "account",
+  });
 });
