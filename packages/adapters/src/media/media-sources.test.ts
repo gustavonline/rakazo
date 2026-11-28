@@ -242,27 +242,69 @@ describe("run media sources", () => {
       provider: "openai-codex",
     });
 
-    // An explicit pinned image choice still overrides the run's model provider.
-    const pinned = deps(
+    // The run's own image-capable model provider still wins over a saved fallback on another provider.
+    const withFallback = deps(
       [
         { id: "xai-newer", provider: "xai" },
         { id: "codex-older", provider: "openai-codex" },
       ],
       [{ role: "image", credentialId: "xai-newer", modelId: "grok-imagine-image-2.0" }],
     );
-    pinned.secretStore.load = both.secretStore.load;
+    withFallback.secretStore.load = both.secretStore.load;
     expect(
       await settle(
         (
-          await resolveRunMediaSources(pinned, scope, {
+          await resolveRunMediaSources(withFallback, scope, {
             credentialId: "codex-older",
             provider: "openai-codex",
           })
         ).image,
       ),
     ).toEqual({
-      record: { kind: "connection", connectionId: "xai-newer", model: "grok-imagine-image-2.0" },
-      provider: "xai",
+      record: { kind: "connection", connectionId: "codex-older", model: "gpt-6.1-sol" },
+      provider: "openai-codex",
+    });
+
+    // When the run's own provider cannot make images, the saved fallback is used instead of newest.
+    const nonImageBot = deps(
+      [
+        { id: "xai-newer", provider: "xai" },
+        { id: "codex-older", provider: "openai-codex" },
+      ],
+      [{ role: "image", credentialId: "codex-older", modelId: "gpt-6.1-sol" }],
+    );
+    nonImageBot.secretStore.load = both.secretStore.load;
+    expect(
+      await settle(
+        (
+          await resolveRunMediaSources(nonImageBot, scope, {
+            credentialId: "anthropic-cred",
+            provider: "anthropic",
+          })
+        ).image,
+      ),
+    ).toEqual({
+      record: { kind: "connection", connectionId: "codex-older", model: "gpt-6.1-sol" },
+      provider: "openai-codex",
+    });
+
+    // When the saved fallback is on the bot's own connection, its chosen model is kept.
+    const sameConnection = deps(
+      [{ id: "openai-conn", provider: "openai" }],
+      [{ role: "image", credentialId: "openai-conn", modelId: "gpt-image-1-mini" }],
+    );
+    expect(
+      await settle(
+        (
+          await resolveRunMediaSources(sameConnection, scope, {
+            credentialId: "openai-conn",
+            provider: "openai",
+          })
+        ).image,
+      ),
+    ).toEqual({
+      record: { kind: "connection", connectionId: "openai-conn", model: "gpt-image-1-mini" },
+      provider: "openai",
     });
   });
 

@@ -21,8 +21,6 @@ import {
   probeOpenAiCompatibleModels,
   providerCatalogCache,
   providerCliProfileIdFromSecret,
-  readMediaGenerationLimits,
-  saveMediaGenerationLimits,
   selectDefaultCredentialId,
   serializeModelSecret,
   setMediaModel,
@@ -251,11 +249,7 @@ export function modelsRoutes(ctx: RouterContext) {
         if (input.expectedUserId && input.expectedUserId !== context.actor.userId)
           throw new ORPCError("FORBIDDEN");
         const target = await modelRoleTarget(deps.prisma, context.actor, input.scope);
-        const [view, limits] = await Promise.all([
-          mediaModelsView(deps.prisma, target),
-          readMediaGenerationLimits(deps.prisma, context.actor.userId),
-        ]);
-        return { ...view, limits };
+        return mediaModelsView(deps.prisma, target);
       }),
       setMedia: authed.models.setMedia.handler(async ({ context, input }) => {
         if (input.expectedUserId && input.expectedUserId !== context.actor.userId)
@@ -268,22 +262,7 @@ export function modelsRoutes(ctx: RouterContext) {
           role,
           credentialId && modelId ? { credentialId, modelId } : null,
         );
-        const target = await modelRoleTarget(deps.prisma, actor, scope);
-        const [view, limits] = await Promise.all([
-          mediaModelsView(deps.prisma, target),
-          readMediaGenerationLimits(deps.prisma, actor.userId),
-        ]);
-        return { ...view, limits };
-      }),
-      setMediaLimits: authed.models.setMediaLimits.handler(async ({ context, input }) => {
-        if (input.expectedUserId && input.expectedUserId !== context.actor.userId)
-          throw new ORPCError("FORBIDDEN");
-        const { maxImagesPerRun, maxHostedImagesPerRun, maxReferenceImages } = input;
-        return saveMediaGenerationLimits(deps.prisma, context.actor.userId, {
-          maxImagesPerRun,
-          maxHostedImagesPerRun,
-          maxReferenceImages,
-        });
+        return mediaModelsView(deps.prisma, await modelRoleTarget(deps.prisma, actor, scope));
       }),
       backups: authed.models.backups.handler(async ({ context }) =>
         (await appliedModelRole(deps.prisma, context.actor, "main")).backups.map(

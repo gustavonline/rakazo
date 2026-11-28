@@ -145,9 +145,10 @@ export async function mediaConnections(
 export type MediaConnection = Awaited<ReturnType<typeof mediaConnections>>[number];
 
 /**
- * The connection and model a kind of media runs on: the member's explicit choice while its
- * connection remains and makes that media, otherwise the run's own model connection/provider
- * when it makes that media, otherwise the newest connection that does, with its default.
+ * The connection and model a kind of media runs on: the run's own model connection/provider
+ * when it makes that media (using the member's saved model if it is on that same connection),
+ * otherwise the member's chosen fallback connection while it remains and makes that media,
+ * otherwise the newest connection that does, with its default.
  */
 export function mediaChoice(
   role: MediaModelRole,
@@ -156,17 +157,24 @@ export function mediaChoice(
   preferred?: { credentialId?: string; provider?: string },
 ): { connection: MediaConnection; model: string } | undefined {
   const kind = ROLE_KIND[role];
-  const pinned = connections.find((item) => item.id === chosen?.credentialId);
-  if (chosen && pinned?.media[kind]) return { connection: pinned, model: chosen.modelId };
   const matched =
     (preferred?.credentialId
       ? connections.find((item) => item.id === preferred.credentialId && item.media[kind])
       : undefined) ??
     (preferred?.provider
       ? connections.find((item) => item.provider === preferred.provider && item.media[kind])
-      : undefined) ??
-    connections.find((item) => item.media[kind]);
-  return matched && { connection: matched, model: matched.media[kind]!.defaultModel.id };
+      : undefined);
+  if (matched) {
+    const model =
+      chosen && chosen.credentialId === matched.id
+        ? chosen.modelId
+        : matched.media[kind]!.defaultModel.id;
+    return { connection: matched, model };
+  }
+  const fallback = connections.find((item) => item.id === chosen?.credentialId);
+  if (chosen && fallback?.media[kind]) return { connection: fallback, model: chosen.modelId };
+  const newest = connections.find((item) => item.media[kind]);
+  return newest && { connection: newest, model: newest.media[kind]!.defaultModel.id };
 }
 
 /** A transient OAuth refresh failure; must not silently fall back to the billed hosted provider. */
@@ -300,8 +308,8 @@ export function mediaVideoProviderForSource(
 }
 
 /**
- * Where a run's images and videos come from: the model the owner chose for each, else the
- * run's own model connection/provider when it makes it, else the newest connection that makes
+ * Where a run's images and videos come from: the run's own model connection/provider when it
+ * makes that media, else the fallback the owner chose, else the newest connection that makes
  * it, else the deployment's provider.
  */
 export async function resolveRunMediaSources(

@@ -8,11 +8,7 @@ import {
 import { Id, ThinkingLevelSchema } from "../ids.js";
 import { SettingsScopeSchema, settingsScopeInput } from "../settings-scope.js";
 import { DeploymentModelSettingsSchema, DeploymentModelUpdateSchema } from "./deployment-model.js";
-import {
-  MediaGenerationLimitsSchema,
-  MediaModelRoleSchema,
-  MediaModelsViewSchema,
-} from "./media-models.js";
+import { MediaModelRoleSchema, MediaModelsViewSchema } from "./media-models.js";
 import {
   ModelApiProtocolSchema,
   ModelCatalogEntrySchema,
@@ -107,14 +103,6 @@ export const modelsRpc = {
           ),
       )
       .output(MediaModelsViewSchema),
-    setMediaLimits: oc
-      .input(
-        MediaGenerationLimitsSchema.extend({
-          expectedUserId: Id.optional(),
-          scope: SettingsScopeSchema.optional(),
-        }),
-      )
-      .output(MediaGenerationLimitsSchema),
     list: oc.output(z.array(ModelCatalogEntrySchema)),
     credentials: oc.output(z.array(ModelCredentialSchema)),
     backups: oc.output(z.array(ModelRoleChoiceSchema)),

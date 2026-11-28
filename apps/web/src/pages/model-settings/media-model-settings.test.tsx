@@ -102,28 +102,39 @@ it("offers only the media a connection makes, and saves the chosen model", async
   );
 });
 
-it("lets the user toggle Match bot's model on to clear a pinned image model", async () => {
-  models.media.mockResolvedValue(images);
-  models.setMedia.mockResolvedValue({
-    ...images,
-    image: { ...images.image, pinned: false },
+it("shows fallback guidance and connected providers without a Match switch or limit inputs", async () => {
+  models.media.mockResolvedValue({
+    image: {
+      options: [
+        {
+          credentialId: "c1",
+          modelId: "grok-imagine-image-2.0",
+          label: "Grok Imagine",
+          provider: "xai",
+          connectionLabel: "xAI",
+        },
+        {
+          credentialId: "c2",
+          modelId: "gpt-6.1-sol",
+          label: "Codex",
+          provider: "openai-codex",
+          connectionLabel: "ChatGPT",
+        },
+      ],
+      selected: { credentialId: "c1", modelId: "grok-imagine-image-2.0" },
+    },
+    video: { options: [], selected: null },
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root.render(
       <QueryClientProvider client={client}>
-        <MediaModelSettings userId="u" spaceId="s" scope="account" connectionIds={["key"]} />
+        <MediaModelSettings userId="u" spaceId="s" scope="account" connectionIds={["c1", "c2"]} />
       </QueryClientProvider>,
     );
   });
   await act(flush);
-  const toggle = host.querySelector<HTMLElement>('[role="switch"]')!;
-  expect(toggle.getAttribute("aria-checked")).toBe("false");
-  await act(async () => toggle.click());
-  await act(flush);
-  expect(models.setMedia).toHaveBeenCalledWith({
-    role: "image",
-    expectedUserId: "u",
-    scope: "account",
-  });
+  expect(host.querySelector('[role="switch"]')).toBeNull();
+  expect(host.querySelector('input[type="number"]')).toBeNull();
+  expect(host.textContent).toContain("Connected: xAI, ChatGPT.");
 });

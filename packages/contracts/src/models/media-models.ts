@@ -56,7 +56,5 @@ export type MediaGenerationLimits = z.infer<typeof MediaGenerationLimitsSchema>;
 export const MediaModelsViewSchema = z.object({
   image: MediaModelRoleViewSchema,
   video: MediaModelRoleViewSchema,
-  /** Absent on an older response; the client then shows the defaults. */
-  limits: MediaGenerationLimitsSchema.optional(),
 });
 export type MediaModelsView = z.infer<typeof MediaModelsViewSchema>;

@@ -828,7 +828,7 @@ export async function selectRunTools(
   ].reduce<string>(appendOutsideText, "");
   // The creation intro only asks what the bot is for (see selectBuiltinToolsForRun),
   // so it gets no connector tools either.
-  const mediaLimits = await readMediaGenerationLimits(deps.prisma, run.userId);
+  const mediaLimits = readMediaGenerationLimits();
   const personalizedBuiltins = strategicBuiltins.map((tool) =>
     tool.name === "generate_image"
       ? generateImageTool({ providers: parts.media.imageProviders, limits: mediaLimits })

@@ -168,7 +168,7 @@ export async function callMediaTool(ctx: RunContext, call: ToolCall, recoverOnly
         : MEDIA_UNAVAILABLE,
     };
   }
-  const limits = await readMediaGenerationLimits(deps.prisma, run.userId);
+  const limits = readMediaGenerationLimits();
   const referenceIds =
     name === "generate_image"
       ? referenceArtifactIds(args.referenceArtifactIds, limits.maxReferenceImages)
