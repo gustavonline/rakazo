@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AdapterContext } from "@rakazo/adapter-kit";
@@ -18,6 +18,7 @@ const PNG_1X1 = Buffer.from(
 );
 const PROFILE_ID = "181664f2-d66e-4cb3-baef-8dd4f787c2b5";
 const SESSION_ID = "eebf01fc-5440-452d-8d90-3dad0a18a3c5";
+const SUBAGENT_ID = "b15328e7-02d0-4242-8221-ed61e7a1b510";
 
 const context = (): AdapterContext => ({
   operationId: "op-1",
@@ -55,15 +56,23 @@ describe("AntigravityMediaGenerationProvider", () => {
               permissionOutcome = await handlers.onRequest("session/request_permission", {
                 toolCall: { name: "run_command" },
               });
-              const brainDir = join(
+              handlers.onNotification("session/update", {
+                update: {
+                  sessionUpdate: "tool_call_update",
+                  rawOutput: { conversationId: SUBAGENT_ID },
+                },
+              });
+              const brainRoot = join(
                 dataDir,
                 "antigravity-profiles",
                 PROFILE_ID,
                 ANTIGRAVITY_APP_DATA_DIR,
                 "brain",
-                SESSION_ID,
               );
+              const brainDir = join(brainRoot, SESSION_ID);
+              const subagentDir = join(brainRoot, SUBAGENT_ID);
               await mkdir(brainDir, { recursive: true });
+              await mkdir(subagentDir, { recursive: true });
               await writeFile(join(brainDir, "generated_123.png"), PNG_1X1);
               return { stopReason: "end_turn" };
             }
@@ -91,6 +100,19 @@ describe("AntigravityMediaGenerationProvider", () => {
       _meta?: { antigravity?: { enabledTools?: string[] } };
     };
     expect(sessionNew._meta?.antigravity?.enabledTools).toEqual(["invoke_subagent"]);
+    const subagentDir = join(
+      dataDir,
+      "antigravity-profiles",
+      PROFILE_ID,
+      ANTIGRAVITY_APP_DATA_DIR,
+      "brain",
+      SUBAGENT_ID,
+    );
+    await expect(
+      vi.waitFor(async () => {
+        await expect(access(subagentDir)).rejects.toThrow();
+      }),
+    ).resolves.toBeUndefined();
   });
 
   it("maps quota messages to rate_limit and rejects malformed markers or video", async () => {

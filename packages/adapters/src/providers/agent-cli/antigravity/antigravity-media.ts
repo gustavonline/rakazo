@@ -34,6 +34,7 @@ import { ANTIGRAVITY_CLI_PROVIDER_ID } from "./provider-id.js";
 
 const IMAGE_DEADLINE_MS = 180_000;
 const SESSION_ID_PATTERN = /^[0-9a-f-]{8,64}$/i;
+const SUBAGENT_CONVERSATION_ID_PATTERN = /"conversationId"\s*:\s*"([0-9a-f-]{8,64})"/gi;
 const IMAGE_FILE_PATTERN = /\.(png|jpe?g|webp)$/i;
 const METHOD_NOT_FOUND = -32601;
 
@@ -246,6 +247,7 @@ export class AntigravityMediaGenerationProvider implements MediaGenerationProvid
 
     let assistantText = "";
     let sessionId: string | undefined;
+    const subagentSessionIds = new Set<string>();
     let conn: AntigravityImageSession | undefined;
     const onAbort = () => conn?.stop();
     signal.addEventListener("abort", onAbort, { once: true });
@@ -260,6 +262,16 @@ export class AntigravityMediaGenerationProvider implements MediaGenerationProvid
           onNotification(method, params) {
             if (method !== "session/update") return;
             const update = (params.update ?? params) as Record<string, unknown>;
+            if (update.sessionUpdate === "tool_call_update") {
+              const serialized = JSON.stringify(update);
+              for (const match of serialized.matchAll(SUBAGENT_CONVERSATION_ID_PATTERN)) {
+                const candidate = match[1];
+                if (candidate && SESSION_ID_PATTERN.test(candidate)) {
+                  subagentSessionIds.add(candidate);
+                }
+              }
+              return;
+            }
             if (update.sessionUpdate !== "agent_message_chunk") return;
             const content = update.content as Record<string, unknown> | undefined;
             if (typeof content?.text === "string") assistantText += content.text;
@@ -299,7 +311,7 @@ export class AntigravityMediaGenerationProvider implements MediaGenerationProvid
         prompt: [
           {
             type: "text",
-            text: `Invoke the image-generator subagent to generate one image for this prompt: ${JSON.stringify(parsed.data.prompt)}. Do not run any commands, do not read or copy files; stop as soon as the image-generator subagent finishes.`,
+            text: `Invoke the image-generator subagent once to generate exactly one image for this prompt: ${JSON.stringify(parsed.data.prompt)}. Tell the subagent to generate a single image only (no variations, no retries, no secondary assets) and return immediately. Do not run any commands, do not read or copy files; stop as soon as the image-generator subagent finishes.`,
           },
         ],
       });
@@ -322,8 +334,10 @@ export class AntigravityMediaGenerationProvider implements MediaGenerationProvid
     } finally {
       signal.removeEventListener("abort", onAbort);
       conn?.stop();
-      if (sessionId) {
-        const brainDir = join(profileDir, ANTIGRAVITY_APP_DATA_DIR, "brain", sessionId);
+      const brainSessionIds = new Set<string>(subagentSessionIds);
+      if (sessionId) brainSessionIds.add(sessionId);
+      for (const id of brainSessionIds) {
+        const brainDir = join(profileDir, ANTIGRAVITY_APP_DATA_DIR, "brain", id);
         void bestEffort(
           "clean antigravity image session",
           rm(brainDir, { recursive: true, force: true }),
