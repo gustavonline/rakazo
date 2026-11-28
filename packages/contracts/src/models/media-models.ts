@@ -31,8 +31,32 @@ export const MediaModelRoleViewSchema = z.object({
 });
 export type MediaModelRoleView = z.infer<typeof MediaModelRoleViewSchema>;
 
+/** How many images one run may make on the member's own connections. */
+export const MEDIA_IMAGE_RUN_LIMIT = { min: 1, max: 12, default: 4 } as const;
+/** How many of those may be billed to hosted credits. */
+export const MEDIA_HOSTED_IMAGE_RUN_LIMIT = { min: 1, max: 8, default: 2 } as const;
+/** How many earlier images one generate_image call may use as references. */
+export const MEDIA_REFERENCE_IMAGE_LIMIT = { min: 0, max: 6, default: 3 } as const;
+
+export const MediaGenerationLimitsSchema = z.object({
+  maxImagesPerRun: z.number().int().min(MEDIA_IMAGE_RUN_LIMIT.min).max(MEDIA_IMAGE_RUN_LIMIT.max),
+  maxHostedImagesPerRun: z
+    .number()
+    .int()
+    .min(MEDIA_HOSTED_IMAGE_RUN_LIMIT.min)
+    .max(MEDIA_HOSTED_IMAGE_RUN_LIMIT.max),
+  maxReferenceImages: z
+    .number()
+    .int()
+    .min(MEDIA_REFERENCE_IMAGE_LIMIT.min)
+    .max(MEDIA_REFERENCE_IMAGE_LIMIT.max),
+});
+export type MediaGenerationLimits = z.infer<typeof MediaGenerationLimitsSchema>;
+
 export const MediaModelsViewSchema = z.object({
   image: MediaModelRoleViewSchema,
   video: MediaModelRoleViewSchema,
+  /** Absent on an older response; the client then shows the defaults. */
+  limits: MediaGenerationLimitsSchema.optional(),
 });
 export type MediaModelsView = z.infer<typeof MediaModelsViewSchema>;

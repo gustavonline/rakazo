@@ -75,6 +75,37 @@ describe("OpenAICodexMediaGenerationProvider", () => {
     expect(image.bytes.byteLength).toBeGreaterThan(0);
   });
 
+  it("sends reference images as input_image parts on the same call", async () => {
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(
+          `data: ${JSON.stringify({
+            type: "response.output_item.done",
+            item: { type: "image_generation_call", status: "completed", result: PNG_1X1_BASE64 },
+          })}\n\n`,
+          { status: 200 },
+        ),
+    );
+    const provider = new OpenAICodexMediaGenerationProvider({
+      apiKey: fakeCodexJwt(),
+      imageModel: OPENAI_CODEX_IMAGE_MODELS[0].id,
+      fetch: fetchMock as unknown as typeof fetch,
+    });
+    await provider.generateImage(
+      {
+        prompt: "Make the circle warmer",
+        referenceImages: [{ bytes: Buffer.from(PNG_1X1_BASE64, "base64"), mimeType: "image/png" }],
+      },
+      context(),
+    );
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
+    const body = JSON.parse(String(init?.body ?? "")) as {
+      input: Array<{ content: Array<{ type: string; image_url?: string }> }>;
+    };
+    expect(body.input[0]?.content.map((part) => part.type)).toEqual(["input_text", "input_image"]);
+    expect(body.input[0]?.content[1]?.image_url).toMatch(/^data:image\/png;base64,/);
+  });
+
   it("maps malformed tokens, HTTP auth/rate-limit errors, and unsupported video", async () => {
     const badTokenProvider = new OpenAICodexMediaGenerationProvider({
       apiKey: "not-a-jwt",

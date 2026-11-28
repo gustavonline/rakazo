@@ -76,6 +76,12 @@ model User {
   /// Allows replies to authenticated incoming senders; never arbitrary outbound recipients.
   botEmailRepliesEnabled      Boolean                      @default(false)
   botEmailAllowedRecipients   String[]                     @default([])
+  /// Max generate_image calls per run on the member's own connections. Null uses 4.
+  mediaImageRunLimit          Int?
+  /// Max generate_image calls per run billed to hosted credits. Null uses 2.
+  mediaHostedImageRunLimit    Int?
+  /// Max reference images one generate_image call may pass. Null uses 3.
+  mediaReferenceImageLimit    Int?
   sessions                    Session[]
   accounts                    Account[]
   scimSubject                 ScimSubject?

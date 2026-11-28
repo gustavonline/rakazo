@@ -1,6 +1,15 @@
 import type { AdapterContext } from "./types.js";
 
-export type MediaGenerationInput = { prompt: string };
+/** A stored image passed back into a generator so a later image can continue or revise it. */
+export type MediaReferenceImage = {
+  bytes: Uint8Array;
+  mimeType: "image/png" | "image/jpeg" | "image/webp";
+};
+export type MediaGenerationInput = {
+  prompt: string;
+  /** Present only when this provider's `capabilities.referenceImages` is true. */
+  referenceImages?: MediaReferenceImage[];
+};
 export type GeneratedMedia = {
   bytes: Uint8Array;
   mimeType: "image/png" | "image/jpeg" | "image/webp" | "video/mp4";
@@ -13,7 +22,13 @@ export type MediaVideoJob =
   | { id: string; status: "failed" };
 export interface MediaGenerationProvider {
   readonly id: string;
-  readonly capabilities: { images: boolean; video: boolean; offline: boolean };
+  readonly capabilities: {
+    images: boolean;
+    video: boolean;
+    offline: boolean;
+    /** True when generateImage uses referenceImages. Absent means it does not. */
+    referenceImages?: boolean;
+  };
   /**
    * The most one image and one video clip, as this provider requests them, cost in micro-dollars.
    * Checked against the organization's media balance before submitting, and charged when the

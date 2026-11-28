@@ -28,6 +28,26 @@ const MAX_SSE_BYTES = Math.ceil(ATTACHMENT_MAX_BASE64_LENGTH * (1 + 4 / 64)) + 2
 const IMAGE_INSTRUCTIONS =
   "You are an image generator. Always invoke the image_generation tool to create the requested image.";
 
+function referenceInstruction(count: number): string {
+  if (!count) return IMAGE_INSTRUCTIONS;
+  return `${IMAGE_INSTRUCTIONS} Reference images are attached. Keep what the prompt does not ask to change, and use them as the image to revise or continue.`;
+}
+
+function codexImageContent(
+  prompt: string,
+  references: MediaGenerationInput["referenceImages"],
+): Array<Record<string, string>> {
+  const content: Array<Record<string, string>> = [{ type: "input_text", text: prompt }];
+  for (const image of references ?? []) {
+    const encoded = Buffer.from(image.bytes).toString("base64");
+    content.push({
+      type: "input_image",
+      image_url: `data:${image.mimeType};base64,${encoded}`,
+    });
+  }
+  return content;
+}
+
 /** The ChatGPT / Codex image models a subscription sign-in offers, newest first. */
 export const OPENAI_CODEX_IMAGE_MODELS = [
   { id: "gpt-6.1-sol", label: "ChatGPT Image (GPT-6.1)" },
@@ -109,7 +129,7 @@ function parseCodexImageFromSse(sseText: string): Uint8Array {
  */
 export class OpenAICodexMediaGenerationProvider implements MediaGenerationProvider {
   readonly id = "openai-codex";
-  readonly capabilities = { images: true, video: false, offline: false };
+  readonly capabilities = { images: true, video: false, offline: false, referenceImages: true };
   readonly prices = { imageMicros: UNKNOWN_MODEL_PRICES.imageMicros, videoMicros: 0 };
   private readonly endpoint: string;
 
@@ -148,11 +168,16 @@ export class OpenAICodexMediaGenerationProvider implements MediaGenerationProvid
         },
         body: JSON.stringify({
           model: this.options.imageModel,
-          instructions: IMAGE_INSTRUCTIONS,
+          instructions: referenceInstruction(input.referenceImages?.length ?? 0),
           store: false,
           stream: true,
           tools: [{ type: "image_generation" }],
-          input: [{ role: "user", content: [{ type: "input_text", text: parsed.data.prompt }] }],
+          input: [
+            {
+              role: "user",
+              content: codexImageContent(parsed.data.prompt, input.referenceImages),
+            },
+          ],
         }),
         signal,
         redirect: "error",

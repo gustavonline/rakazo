@@ -1,4 +1,4 @@
-import type { AdapterContext, GeneratedMedia } from "@rakazo/adapter-kit";
+import type { AdapterContext, GeneratedMedia, MediaReferenceImage } from "@rakazo/adapter-kit";
 import { MediaGenerationError } from "@rakazo/adapter-kit";
 import { ATTACHMENT_MAX_BASE64_LENGTH, ATTACHMENT_MAX_BYTES } from "@rakazo/contracts";
 import { deadlineSignal, ResponseTooLargeError } from "@rakazo/core";
@@ -124,6 +124,81 @@ export async function requestImagesApiImage(
       error instanceof ResponseTooLargeError ? "output_limit" : "provider_failure",
     );
   }
+  return imageFromImagesApiBody(body, options, context, signal);
+}
+
+/**
+ * Edit one image from reference images (`POST /images/edits`). The response matches generations.
+ * Callers that do not support edits must not call this.
+ */
+export async function requestImagesApiEdit(
+  options: {
+    endpoint: string;
+    apiKey: string;
+    model: string;
+    prompt: string;
+    referenceImages: readonly MediaReferenceImage[];
+    fetch?: typeof fetch;
+    resolveHostname?: ResolveHostname;
+    costMicros?: (usage: ImagesApiUsage) => number | undefined;
+  },
+  context: AdapterContext,
+): Promise<GeneratedMedia> {
+  const parsed = mediaPromptSchema.safeParse({ prompt: options.prompt });
+  if (!parsed.success || options.referenceImages.length < 1) {
+    throw new MediaGenerationError("invalid_input");
+  }
+  context.signal.throwIfAborted();
+  const signal = deadlineSignal(IMAGE_DEADLINE_MS, context.signal);
+  const form = new FormData();
+  form.set("model", options.model);
+  form.set("prompt", parsed.data.prompt);
+  form.set("n", "1");
+  options.referenceImages.forEach((image, index) => {
+    const extension =
+      image.mimeType === "image/jpeg" ? "jpg" : image.mimeType === "image/webp" ? "webp" : "png";
+    form.append(
+      "image",
+      new Blob([new Uint8Array(image.bytes)], { type: image.mimeType }),
+      `reference-${index}.${extension}`,
+    );
+  });
+  let body: unknown;
+  try {
+    const response = await (options.fetch ?? fetch)(options.endpoint, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${options.apiKey}` },
+      body: form,
+      signal,
+      redirect: "error",
+    });
+    if (!response.ok) {
+      void bestEffort("cancel media edit response", response.body?.cancel());
+      throw mediaHttpError(response.status);
+    }
+    body = JSON.parse(
+      new TextDecoder().decode(await readBodyCapped(response, MAX_RESPONSE_BYTES, signal)),
+    );
+  } catch (error) {
+    context.signal.throwIfAborted();
+    if (error instanceof MediaGenerationError) throw error;
+    throw new MediaGenerationError(
+      error instanceof ResponseTooLargeError ? "output_limit" : "provider_failure",
+    );
+  }
+  return imageFromImagesApiBody(body, options, context, signal);
+}
+
+async function imageFromImagesApiBody(
+  body: unknown,
+  options: {
+    fetch?: typeof fetch;
+    resolveHostname?: ResolveHostname;
+    costMicros?: (usage: ImagesApiUsage) => number | undefined;
+  },
+  context: AdapterContext,
+  signal: AbortSignal,
+): Promise<GeneratedMedia> {
   const result = imagesResponse.safeParse(body);
   if (!result.success) throw new MediaGenerationError("provider_failure");
   const item = result.data.data[0]!;

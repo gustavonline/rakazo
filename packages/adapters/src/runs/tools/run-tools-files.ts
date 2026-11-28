@@ -15,11 +15,14 @@ import {
   MEDIA_UNAVAILABLE,
   VIDEO_JOB_UNAVAILABLE,
 } from "../../media/media-generation-tools.js";
+import { readMediaGenerationLimits } from "../../media/media-limits.js";
+import { loadReferenceImages, referenceArtifactIds } from "../../media/media-reference-images.js";
 import type { MediaSource, ResolvedMediaSource } from "../../media/media-sources.js";
 import {
   MediaConnectionRefreshError,
   mediaVideoProviderForSource,
   readMediaJobSource,
+  resolveNamedImageSource,
 } from "../../media/media-sources.js";
 import { hostedMediaPrice } from "../../media/media-usage.js";
 import { mediaDelivery, scheduleMediaPoll } from "../../media/media-video-poll.js";
@@ -118,11 +121,36 @@ export async function callMediaTool(ctx: RunContext, call: ToolCall, recoverOnly
       : undefined;
   if (saved === null) return { error: VIDEO_JOB_UNAVAILABLE };
   if (saved && "settled" in saved) return saved.settled;
+  const requestedProvider =
+    name === "generate_image" && typeof args.provider === "string" ? args.provider.trim() : "";
   let source: ResolvedMediaSource | undefined;
+  let namedProviderMissed = false;
   try {
-    source = await (
+    const selected = await (
       saved ?? (name === "generate_image" ? ctx.providers.media.image : ctx.providers.media.video)
     )?.();
+    if (requestedProvider) {
+      const selectedProvider =
+        selected?.record.kind === "connection"
+          ? (
+              await deps.prisma.userModelCredential.findFirst({
+                where: { id: selected.record.connectionId, userId: run.userId },
+                select: { provider: true },
+              })
+            )?.provider
+          : undefined;
+      source =
+        selectedProvider === requestedProvider
+          ? selected
+          : await resolveNamedImageSource(
+              { ...deps, mediaGeneration: ctx.providers.mediaGeneration },
+              { userId: run.userId, spaceId: run.spaceId },
+              requestedProvider,
+            );
+      namedProviderMissed = !source;
+    } else {
+      source = selected;
+    }
   } catch (error) {
     if (error instanceof SecretStoreUnavailableError) {
       getLogger().warn("media.connection_secret_unavailable", { "run.id": run.id, error });
@@ -131,8 +159,33 @@ export async function callMediaTool(ctx: RunContext, call: ToolCall, recoverOnly
     } else {
       throw error;
     }
+    if (requestedProvider) namedProviderMissed = true;
   }
-  if (!source) return { error: MEDIA_UNAVAILABLE };
+  if (!source) {
+    return {
+      error: namedProviderMissed
+        ? `Image provider ${JSON.stringify(requestedProvider)} is not connected. Hosted credits were not used.`
+        : MEDIA_UNAVAILABLE,
+    };
+  }
+  const limits = await readMediaGenerationLimits(deps.prisma, run.userId);
+  const referenceIds =
+    name === "generate_image"
+      ? referenceArtifactIds(args.referenceArtifactIds, limits.maxReferenceImages)
+      : { ids: [] as string[] };
+  if ("error" in referenceIds) return { error: referenceIds.error };
+  const loaded =
+    referenceIds.ids.length === 0
+      ? { images: [] }
+      : await loadReferenceImages({
+          ids: referenceIds.ids,
+          prisma: deps.prisma,
+          artifacts: deps.artifacts,
+          run,
+          groupId: thread.groupId,
+          context,
+        });
+  if ("error" in loaded) return { error: loaded.error };
   const mediaGeneration = source.provider;
   const result = await generateMediaFromTool({
     name,
@@ -144,6 +197,9 @@ export async function callMediaTool(ctx: RunContext, call: ToolCall, recoverOnly
     prisma: deps.prisma,
     context,
     run,
+    limits,
+    referenceImages: loaded.images,
+    referenceArtifactIds: referenceIds.ids,
     threadGeneration: thread.historyCompactionGeneration,
     price: hostedMediaPrice(deps.prisma, source, run.spaceId),
     ...mediaDelivery({ ...deps, artifacts: deps.artifacts }, run, {

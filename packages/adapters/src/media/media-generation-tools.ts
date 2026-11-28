@@ -2,15 +2,17 @@ import type {
   AdapterContext,
   GeneratedMedia,
   MediaGenerationProvider,
+  MediaReferenceImage,
   MediaVideoJob,
 } from "@rakazo/adapter-kit";
 import { MediaGenerationError } from "@rakazo/adapter-kit";
-import type { MessageBlock } from "@rakazo/contracts";
+import type { MediaGenerationLimits, MessageBlock } from "@rakazo/contracts";
 import { messageBlockForArtifact } from "@rakazo/core";
 import type { ExternalEffect, Prisma, PrismaClient } from "@rakazo/db";
 import { isUniqueViolation, readJsonColumn } from "@rakazo/db";
 import { z } from "zod";
 import { mediaPromptSchema, validateGeneratedMedia } from "./media-generation-provider.js";
+import { DEFAULT_MEDIA_GENERATION_LIMITS } from "./media-limits.js";
 import type { MediaSourceRecord } from "./media-sources.js";
 import type { OwnKeyMediaSpend } from "./media-spend.js";
 import type { MediaCharge } from "./media-usage.js";
@@ -18,6 +20,16 @@ import type { MediaCharge } from "./media-usage.js";
 export const MEDIA_JOB_KIND = "media_generation_job";
 export const MEDIA_UNAVAILABLE = "Media generation is unavailable.";
 export const VIDEO_JOB_UNAVAILABLE = "Video job is unavailable.";
+const VIDEO_SUBMISSIONS_PER_RUN = 2;
+
+function mediaFileSlug(providerId: string): string {
+  const slug = providerId
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  return slug || "media";
+}
+
 const FILE_EXTENSIONS: Record<GeneratedMedia["mimeType"], string> = {
   "image/png": "png",
   "image/jpeg": "jpg",
@@ -32,6 +44,45 @@ const savedJob = z.object({
 const savedCharge = z.object({
   charge: z.object({ organizationId: z.string(), micros: z.number().int().positive() }).optional(),
 });
+
+/**
+ * The run's cap for this kind of submission. Image jobs on hosted credits have their own,
+ * lower cap inside the run cap. Connection jobs never count toward the hosted cap.
+ */
+async function submissionCapReached(
+  prisma: PrismaClient,
+  runId: string,
+  video: boolean,
+  source: MediaSourceRecord,
+  limits: MediaGenerationLimits,
+): Promise<string | undefined> {
+  const tool = video ? "generate_video" : "generate_image";
+  const used = await prisma.externalEffect.count({
+    where: { runId, kind: MEDIA_JOB_KIND, request: { path: ["tool"], equals: tool } },
+  });
+  if (video) {
+    return used >= VIDEO_SUBMISSIONS_PER_RUN
+      ? `Media generation limit reached (${VIDEO_SUBMISSIONS_PER_RUN} video submissions per run).`
+      : undefined;
+  }
+  if (used >= limits.maxImagesPerRun) {
+    return `Media generation limit reached (${limits.maxImagesPerRun} submissions per run).`;
+  }
+  if (source.kind !== "hosted") return undefined;
+  const hosted = await prisma.externalEffect.count({
+    where: {
+      runId,
+      kind: MEDIA_JOB_KIND,
+      AND: [
+        { request: { path: ["tool"], equals: "generate_image" } },
+        { NOT: { request: { path: ["mediaSource", "kind"], equals: "connection" } } },
+      ],
+    },
+  });
+  return hosted >= limits.maxHostedImagesPerRun
+    ? `Hosted media generation limit reached (${limits.maxHostedImagesPerRun} submissions per run).`
+    : undefined;
+}
 
 /** A finished hosted generation's charge, committed with its stored output. */
 export type StoredMediaCharge = { organizationId: string; kind: string; amountMicros: number };
@@ -75,6 +126,12 @@ export async function generateMediaFromTool(options: {
   onSettled?: (tx: Prisma.TransactionClient, status: "failed") => Promise<void>;
   /** Prices a new submission, or refuses it; without one nothing is charged. */
   price?: (kind: "image" | "video") => Promise<{ charge: MediaCharge | null } | { error: string }>;
+  /** Per-run caps. Omitted calls use the product defaults. */
+  limits?: MediaGenerationLimits;
+  /** Images from this chat to send with a new image. Empty for a fresh generation. */
+  referenceImages?: MediaReferenceImage[];
+  /** Saved on the job. The bytes themselves are not. */
+  referenceArtifactIds?: string[];
 }) {
   const { provider, prisma, context, run, args } = options;
   const video = options.name === "generate_video";
@@ -110,7 +167,7 @@ export async function generateMediaFromTool(options: {
             "Video job provider changed or submission is uncertain. Do not resubmit automatically.",
         };
       if (saved.data.artifactId && reservation.status === "media_completed")
-        return { status: "completed", artifactId: saved.data.artifactId };
+        return { status: "completed", artifactId: saved.data.artifactId, provider: provider.id };
       if (reservation.status === "media_failed") return { status: "failed" };
       if (!saved.data.jobId && !saved.data.artifactId)
         return { error: "Submission is uncertain. Do not resubmit automatically." };
@@ -126,7 +183,11 @@ export async function generateMediaFromTool(options: {
         const saved = savedJob.safeParse(prior.result);
         if (saved.success && saved.data.artifactId) {
           if (prior.status === "media_completed")
-            return { status: "completed", artifactId: saved.data.artifactId };
+            return {
+              status: "completed",
+              artifactId: saved.data.artifactId,
+              provider: provider.id,
+            };
           reservation = prior;
         } else {
           if (video && saved.success && saved.data.jobId)
@@ -145,12 +206,24 @@ export async function generateMediaFromTool(options: {
         if (options.recoverOnly) return undefined;
         const input = mediaPromptSchema.safeParse(args);
         if (!input.success) return { error: "A prompt of 1–4000 characters is required." };
+        const references = options.referenceImages ?? [];
+        if (!video && references.length > 0 && !provider.capabilities.referenceImages) {
+          return {
+            error: `${provider.id} does not accept reference images. Choose another connected image provider or omit referenceArtifactIds.`,
+          };
+        }
+        const limits = options.limits ?? DEFAULT_MEDIA_GENERATION_LIMITS;
+        const capped = await submissionCapReached(prisma, run.id, video, options.source, limits);
+        if (capped) return { error: capped };
         const priced = options.price
           ? await options.price(video ? "video" : "image")
           : { charge: null };
         if ("error" in priced) return { error: priced.error };
         // A unique slot makes the per-run cap durable even across concurrent calls/restarts.
-        for (let slot = 0; slot < 2; slot++) {
+        // Image and video jobs share the key space, so the loop has room for both caps.
+        const slots =
+          (video ? VIDEO_SUBMISSIONS_PER_RUN : limits.maxImagesPerRun) + VIDEO_SUBMISSIONS_PER_RUN;
+        for (let slot = 0; slot < slots; slot++) {
           try {
             reservation = await prisma.externalEffect.create({
               data: {
@@ -165,6 +238,9 @@ export async function generateMediaFromTool(options: {
                   executionId: options.executionId,
                   ...(priced.charge ? { charge: priced.charge } : {}),
                   mediaSource: options.source,
+                  ...(options.referenceArtifactIds?.length
+                    ? { referenceArtifactIds: options.referenceArtifactIds }
+                    : {}),
                   ...(options.threadGeneration === undefined
                     ? {}
                     : { threadGeneration: options.threadGeneration }),
@@ -178,7 +254,9 @@ export async function generateMediaFromTool(options: {
           }
         }
         if (!reservation)
-          return { error: "Media generation limit reached (two submissions per run)." };
+          return {
+            error: `Media generation limit reached (${video ? VIDEO_SUBMISSIONS_PER_RUN : limits.maxImagesPerRun} submissions per run).`,
+          };
       }
     }
     const saved = savedJob.parse(reservation.result);
@@ -188,7 +266,7 @@ export async function generateMediaFromTool(options: {
       });
       if (!artifact) return { error: "Generated attachment is unavailable." };
       await options.publish(messageBlockForArtifact(artifact), reservation.id, artifact.id);
-      return { status: "completed", artifactId: artifact.id };
+      return { status: "completed", artifactId: artifact.id, provider: provider.id };
     }
     // Read before the provider is asked, so a request that cannot be read discards no output.
     const charge = savedMediaCharge(reservation);
@@ -220,7 +298,15 @@ export async function generateMediaFromTool(options: {
           : await provider.generateVideo(mediaPromptSchema.parse(args), context)
         : {
             status: "completed" as const,
-            output: await provider.generateImage(mediaPromptSchema.parse(args), context),
+            output: await provider.generateImage(
+              {
+                prompt: mediaPromptSchema.parse(args).prompt,
+                ...(options.referenceImages?.length
+                  ? { referenceImages: options.referenceImages }
+                  : {}),
+              },
+              context,
+            ),
           };
     } catch (error) {
       // Release only this check's claim; a finished or failed job stays settled.
@@ -270,7 +356,7 @@ export async function generateMediaFromTool(options: {
       context.signal.throwIfAborted();
       attached = await options.attach(
         output.output,
-        `generated-${reservation.id}.${FILE_EXTENSIONS[output.output.mimeType]}`,
+        `generated-${mediaFileSlug(provider.id)}-${reservation.id}.${FILE_EXTENSIONS[output.output.mimeType]}`,
         {
           id: reservation.id,
           result: fetched,
@@ -312,7 +398,7 @@ export async function generateMediaFromTool(options: {
       throw error;
     }
     await options.publish(attached.block, reservation.id, attached.artifactId);
-    return { status: "completed", artifactId: attached.artifactId };
+    return { status: "completed", artifactId: attached.artifactId, provider: provider.id };
   } catch (error) {
     context.signal.throwIfAborted();
     return {

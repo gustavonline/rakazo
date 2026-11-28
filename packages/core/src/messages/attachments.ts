@@ -266,7 +266,13 @@ function blockHistoryText(block: MessageBlock): string {
   if (block.kind === "steps") return toolStepsHistoryText(block.steps);
   if (block.kind === "chart") return `[chart: ${block.name}]`;
   if (block.kind === "app") return `[app: ${block.server} showed ${block.tool}]`;
-  if (block.kind === "image") return `[image: ${block.name}]`;
+  if (block.kind === "image") {
+    const artifactId =
+      typeof block.artifactId === "string" && block.artifactId
+        ? ` (artifactId ${block.artifactId})`
+        : "";
+    return `[image: ${block.name}]${artifactId}`;
+  }
   // The id lets a later turn, or another chat, update this page instead of making a new one.
   if (block.kind === "page") {
     return `[page: ${block.title} (pageId ${block.pageId}, version ${block.version})]`;

@@ -24,6 +24,7 @@ function setup() {
   };
   const externalEffect = {
     findFirst: vi.fn().mockResolvedValue(null),
+    count: vi.fn().mockResolvedValue(0),
     create: vi
       .fn()
       .mockResolvedValue({ ...row, status: "media_submitting", result: { provider: "fake" } }),
@@ -87,13 +88,14 @@ describe("bot media tools", () => {
     expect(await generateMediaFromTool(options)).toEqual({
       status: "completed",
       artifactId: "artifact",
+      provider: "fake",
     });
     expect(externalEffect.create.mock.invocationCallOrder[0]).toBeLessThan(
       generate.mock.invocationCallOrder[0]!,
     );
     expect(attach).toHaveBeenCalledWith(
       expect.objectContaining({ mimeType: "image/png" }),
-      "generated-local-job.png",
+      "generated-fake-local-job.png",
       expect.objectContaining({ id: "local-job" }),
     );
     expect(publish).toHaveBeenCalledTimes(1);
@@ -182,7 +184,7 @@ describe("bot media tools", () => {
     expect(await generateMediaFromTool(options)).toMatchObject({ status: "completed" });
     expect(attach).toHaveBeenCalledWith(
       expect.objectContaining({ mimeType: "image/jpeg" }),
-      "generated-local-job.jpg",
+      "generated-fake-local-job.jpg",
       expect.anything(),
     );
   });
@@ -202,14 +204,15 @@ describe("bot media tools", () => {
     }
     expect(externalEffect.create).not.toHaveBeenCalled();
   });
-  it("enforces durable two-submission limit", async () => {
+  it("stops when every image slot key is already taken", async () => {
     const { options, externalEffect, provider } = setup();
     externalEffect.create.mockRejectedValue({ code: "P2002" });
     const generate = vi.spyOn(provider, "generateImage");
     expect(await generateMediaFromTool(options)).toMatchObject({
-      error: expect.stringContaining("limit reached"),
+      error: "Media generation limit reached (4 submissions per run).",
     });
-    expect(externalEffect.create).toHaveBeenCalledTimes(2);
+    // Default own-account cap is 4, and image keys share the two video slots.
+    expect(externalEffect.create).toHaveBeenCalledTimes(6);
     expect(generate).not.toHaveBeenCalled();
   });
   it("does not rebill a replayed execution", async () => {
@@ -263,7 +266,7 @@ describe("bot media tools", () => {
     expect(poll).toHaveBeenCalledWith("remote-job", context);
     expect(attach).toHaveBeenCalledWith(
       expect.objectContaining({ mimeType: "video/mp4" }),
-      "generated-local-job.mp4",
+      "generated-fake-local-job.mp4",
       expect.objectContaining({ id: "local-job" }),
     );
     expect(publish).toHaveBeenCalledTimes(1);
@@ -306,7 +309,7 @@ describe("bot media tools", () => {
           name,
           args: name === "generate_video" ? { jobId: row.id } : { prompt: "draw" },
         }),
-      ).toEqual({ status: "completed", artifactId: artifact.id });
+      ).toMatchObject({ status: "completed", artifactId: artifact.id, provider: "fake" });
       expect(image).not.toHaveBeenCalled();
       expect(poll).not.toHaveBeenCalled();
       expect(attach).not.toHaveBeenCalled();
@@ -372,5 +375,35 @@ describe("bot media tools", () => {
     expect(await generateMediaFromTool(options)).toHaveProperty("error");
     expect(await generateMediaFromTool(options)).toHaveProperty("error");
     expect(attach).not.toHaveBeenCalled();
+  });
+  it("stops hosted images at the hosted cap and still allows an own-account image", async () => {
+    const hosted = setup();
+    hosted.externalEffect.count.mockResolvedValueOnce(0).mockResolvedValueOnce(2);
+    expect(await generateMediaFromTool(hosted.options)).toEqual({
+      error: "Hosted media generation limit reached (2 submissions per run).",
+    });
+    expect(hosted.externalEffect.create).not.toHaveBeenCalled();
+
+    const own = setup();
+    own.externalEffect.count.mockResolvedValue(2);
+    expect(
+      await generateMediaFromTool({
+        ...own.options,
+        source: { kind: "connection", connectionId: "connection", model: "gpt-image-2" },
+      }),
+    ).toMatchObject({ status: "completed", provider: "fake" });
+  });
+  it("does not submit when the provider cannot see reference images", async () => {
+    const { options, externalEffect } = setup();
+    expect(
+      await generateMediaFromTool({
+        ...options,
+        referenceImages: [{ bytes: new Uint8Array([1]), mimeType: "image/png" }],
+      }),
+    ).toEqual({
+      error:
+        "fake does not accept reference images. Choose another connected image provider or omit referenceArtifactIds.",
+    });
+    expect(externalEffect.create).not.toHaveBeenCalled();
   });
 });

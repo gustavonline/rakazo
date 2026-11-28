@@ -1,7 +1,19 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import type { MediaModelOption, MediaModelRole, SettingsScope } from "@rakazo/contracts";
+import type {
+  MediaGenerationLimits,
+  MediaModelOption,
+  MediaModelRole,
+  SettingsScope,
+} from "@rakazo/contracts";
+import {
+  MEDIA_HOSTED_IMAGE_RUN_LIMIT,
+  MEDIA_IMAGE_RUN_LIMIT,
+  MEDIA_REFERENCE_IMAGE_LIMIT,
+} from "@rakazo/contracts";
 import { Label, SectionHeading, Switch } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { spaceQueries, useSave } from "../../lib/query/query";
 import { useSpaceRpc } from "../../lib/query/space-rpc";
 import { errorText } from "../../lib/query/user-error";
@@ -50,8 +62,18 @@ export function MediaModelSettings({
         scope,
       }),
   });
+  const saveLimits = useSave({
+    stale: [queries.models.media.key()],
+    save: (limits: MediaGenerationLimits, client) =>
+      client.models.setMediaLimits({ ...limits, expectedUserId: userId, scope }),
+  });
+  const limits = data?.limits ?? {
+    maxImagesPerRun: MEDIA_IMAGE_RUN_LIMIT.default,
+    maxHostedImagesPerRun: MEDIA_HOSTED_IMAGE_RUN_LIMIT.default,
+    maxReferenceImages: MEDIA_REFERENCE_IMAGE_LIMIT.default,
+  };
   const titles: Record<MediaModelRole, string> = { image: t`Image model`, video: t`Video model` };
-  return (["image", "video"] as const).map((role) => {
+  const sections = (["image", "video"] as const).map((role) => {
     const view = data?.[role];
     if (!view?.options.length) return null;
     const pendingOption = save.pending && save.input?.role === role ? save.input.option : undefined;
@@ -131,4 +153,113 @@ export function MediaModelSettings({
       </section>
     );
   });
+  return (
+    <>
+      {sections}
+      {data?.image?.options.length ? (
+        <ol className="mb-8 divide-y divide-border rounded-xl border border-border">
+          <LimitNumber
+            id="media-image-run-limit"
+            label={<Trans>Images per message</Trans>}
+            hint={<Trans>On your own accounts. Default is 4.</Trans>}
+            value={limits.maxImagesPerRun}
+            min={MEDIA_IMAGE_RUN_LIMIT.min}
+            max={MEDIA_IMAGE_RUN_LIMIT.max}
+            disabled={saveLimits.pending}
+            onCommit={(maxImagesPerRun) =>
+              saveLimits.run({
+                ...limits,
+                maxImagesPerRun,
+                maxHostedImagesPerRun: Math.min(limits.maxHostedImagesPerRun, maxImagesPerRun),
+              })
+            }
+          />
+          <LimitNumber
+            id="media-hosted-image-run-limit"
+            label={<Trans>Hosted credit images</Trans>}
+            hint={
+              <Trans>
+                Charged images per message. Default is 2, and never above images per message.
+              </Trans>
+            }
+            value={limits.maxHostedImagesPerRun}
+            min={MEDIA_HOSTED_IMAGE_RUN_LIMIT.min}
+            max={Math.min(MEDIA_HOSTED_IMAGE_RUN_LIMIT.max, limits.maxImagesPerRun)}
+            disabled={saveLimits.pending}
+            onCommit={(maxHostedImagesPerRun) =>
+              saveLimits.run({ ...limits, maxHostedImagesPerRun })
+            }
+          />
+          <LimitNumber
+            id="media-reference-image-limit"
+            label={<Trans>Reference images</Trans>}
+            hint={<Trans>Earlier images one new image can build on. Default is 3.</Trans>}
+            value={limits.maxReferenceImages}
+            min={MEDIA_REFERENCE_IMAGE_LIMIT.min}
+            max={MEDIA_REFERENCE_IMAGE_LIMIT.max}
+            disabled={saveLimits.pending}
+            onCommit={(maxReferenceImages) => saveLimits.run({ ...limits, maxReferenceImages })}
+          />
+        </ol>
+      ) : null}
+      {saveLimits.error ? (
+        <p role="alert" className="mb-8 text-body text-destructive">
+          {errorText(saveLimits.error)}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function LimitNumber({
+  id,
+  label,
+  hint,
+  value,
+  min,
+  max,
+  disabled,
+  onCommit,
+}: {
+  id: string;
+  label: ReactNode;
+  hint: ReactNode;
+  value: number;
+  min: number;
+  max: number;
+  disabled: boolean;
+  onCommit: (next: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  return (
+    <li className="flex min-h-[52px] items-center justify-between gap-3 px-3 py-2.5">
+      <div className="min-w-0">
+        <label htmlFor={id} className="text-body">
+          {label}
+        </label>
+        <p className="text-body-sm text-muted-foreground">{hint}</p>
+      </div>
+      <input
+        id={id}
+        type="number"
+        inputMode="numeric"
+        min={min}
+        max={max}
+        step={1}
+        value={draft}
+        disabled={disabled}
+        className="h-9 w-20 rounded-lg border border-border bg-transparent text-center text-body text-foreground"
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => {
+          const next = Number(draft);
+          if (!Number.isInteger(next) || next < min || next > max) {
+            setDraft(String(value));
+            return;
+          }
+          if (next !== value) onCommit(next);
+        }}
+      />
+    </li>
+  );
 }

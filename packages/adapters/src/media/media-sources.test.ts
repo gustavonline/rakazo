@@ -5,6 +5,7 @@ import type { MediaSource, MediaSourceDeps } from "./media-sources.js";
 import {
   MediaConnectionRefreshError,
   mediaVideoProviderForSource,
+  resolveNamedImageSource,
   resolveRunMediaSources,
 } from "./media-sources.js";
 
@@ -286,5 +287,29 @@ describe("run media sources", () => {
     const live = deps({ id: "connection", provider: "openai" });
     expect((await mediaVideoProviderForSource(live, "owner", source))?.id).toBe("openai");
     expect(await mediaVideoProviderForSource(deps(null), "owner", source)).toBeUndefined();
+  });
+
+  it("names each connected image provider once and resolves an explicit one without hosted fallback", async () => {
+    const sources = await resolveRunMediaSources(
+      deps([
+        { id: "draw", provider: "openai" },
+        { id: "route", provider: "openrouter" },
+      ]),
+      scope,
+    );
+    expect(sources.imageProviders).toEqual([
+      { provider: "openai", label: "Key", referenceImages: true },
+      { provider: "openrouter", label: "Key", referenceImages: false },
+    ]);
+    const named = await resolveNamedImageSource(
+      deps([{ id: "route", provider: "openrouter" }]),
+      scope,
+      "openrouter",
+    );
+    expect(named?.provider.id).toBe("openrouter");
+    expect(named?.record).toMatchObject({ kind: "connection", connectionId: "route" });
+    expect(
+      await resolveNamedImageSource(deps({ id: "draw", provider: "openai" }), scope, "xai"),
+    ).toBeUndefined();
   });
 });

@@ -108,6 +108,7 @@ export interface ModelProviderDefinition {
     /** Subscription OAuth tokens reach the same media endpoint as API keys. */
     supportsOAuth?: true;
     /** A model left out is the list's default. */
+    referenceImages?: true;
     create(connection: {
       apiKey: string;
       zeroDataRetention?: boolean;
@@ -175,6 +176,7 @@ export const modelProviders = {
     media: {
       images: openAICodexImages,
       supportsOAuth: true,
+      referenceImages: true,
       create: ({ apiKey, imageModel }) =>
         new OpenAICodexMediaGenerationProvider({
           apiKey,
@@ -186,6 +188,7 @@ export const modelProviders = {
     recommendedModel: "gpt-6-luna",
     media: {
       images: openAIImages,
+      referenceImages: true,
       create: ({ apiKey, imageModel }) =>
         new OpenAIMediaGenerationProvider({
           apiKey,
@@ -318,6 +321,7 @@ export const modelProviders = {
     media: {
       images: antigravityImages,
       supportsOAuth: true,
+      referenceImages: true,
       create: ({ apiKey, imageModel }) =>
         new AntigravityMediaGenerationProvider({
           apiKey,

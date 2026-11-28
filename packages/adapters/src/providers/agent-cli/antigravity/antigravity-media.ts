@@ -168,6 +168,29 @@ function parseProfileIdFromMarker(marker: string): string {
   return profileId;
 }
 
+function antigravityImagePrompt(
+  prompt: string,
+  references: MediaGenerationInput["referenceImages"],
+): Array<Record<string, string>> {
+  const referenceNote = references?.length
+    ? " The image blocks after this text are reference images. Tell the subagent to use them as the picture to revise or continue, keeping what the prompt does not ask to change."
+    : "";
+  const blocks: Array<Record<string, string>> = [
+    {
+      type: "text",
+      text: `Invoke the image-generator subagent once to generate exactly one image for this prompt: ${JSON.stringify(prompt)}.${referenceNote} Tell the subagent to generate a single image only (no variations, no retries, no secondary assets) and return immediately. Do not run any commands, do not read or copy files; stop as soon as the image-generator subagent finishes.`,
+    },
+  ];
+  for (const image of references ?? []) {
+    blocks.push({
+      type: "image",
+      mimeType: image.mimeType,
+      data: Buffer.from(image.bytes).toString("base64"),
+    });
+  }
+  return blocks;
+}
+
 function classifyFailureFromMessage(message: string): MediaGenerationError["code"] {
   if (/quota|rate.?limit|too many requests|limit reached/i.test(message)) return "rate_limit";
   if (/sign in|login|unauthorized|forbidden|authentication|token/i.test(message)) {
@@ -217,7 +240,7 @@ async function readGeneratedImageFromDir(dir: string): Promise<GeneratedMedia | 
  */
 export class AntigravityMediaGenerationProvider implements MediaGenerationProvider {
   readonly id = ANTIGRAVITY_CLI_PROVIDER_ID;
-  readonly capabilities = { images: true, video: false, offline: false };
+  readonly capabilities = { images: true, video: false, offline: false, referenceImages: true };
   readonly prices = { imageMicros: UNKNOWN_MODEL_PRICES.imageMicros, videoMicros: 0 };
 
   constructor(
@@ -308,12 +331,7 @@ export class AntigravityMediaGenerationProvider implements MediaGenerationProvid
 
       await conn.request("session/prompt", {
         sessionId,
-        prompt: [
-          {
-            type: "text",
-            text: `Invoke the image-generator subagent once to generate exactly one image for this prompt: ${JSON.stringify(parsed.data.prompt)}. Tell the subagent to generate a single image only (no variations, no retries, no secondary assets) and return immediately. Do not run any commands, do not read or copy files; stop as soon as the image-generator subagent finishes.`,
-          },
-        ],
+        prompt: antigravityImagePrompt(parsed.data.prompt, input.referenceImages),
       });
 
       const brainDir = join(profileDir, ANTIGRAVITY_APP_DATA_DIR, "brain", sessionId);

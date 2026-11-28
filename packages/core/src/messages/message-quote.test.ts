@@ -337,7 +337,7 @@ it("prefers narration over attachments and bounds every block's preview", () => 
       [{ kind: "image", artifactId: "image", name: "", mimeType: "image/png" }],
       "user",
     ),
-  ).toBe("[image: ]");
+  ).toBe("[image: ] (artifactId image)");
 });
 
 it("keeps image metadata with caption text and avoids agent placeholders in UI", () => {
@@ -353,7 +353,7 @@ it("keeps image metadata with caption text and avoids agent placeholders in UI",
     attachment: image,
   });
   expect(messageReplyPreview([image, ...textBlock("**Caption**")], "bot").text).toBe("Caption");
-  expect(messageReplyExcerpt([image], "user")).toBe("[image: ]");
+  expect(messageReplyExcerpt([image], "user")).toBe("[image: ] (artifactId photo)");
 });
 
 it("keeps a filename in file-only previews for older clients", () => {

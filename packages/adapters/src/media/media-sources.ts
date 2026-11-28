@@ -72,9 +72,18 @@ export interface ResolvedMediaSource {
 /** Where a run's media of one kind comes from, settled only when a tool first uses it. */
 export type MediaSource = () => Promise<ResolvedMediaSource | undefined>;
 
+/** A connected account the bot may name in generate_image's provider field. */
+export type ImageProviderOption = {
+  provider: string;
+  label: string;
+  referenceImages: boolean;
+};
+
 export interface RunMediaSources {
   image?: MediaSource;
   video?: MediaSource;
+  /** Connected accounts that can make images, newest first, one entry per provider. */
+  imageProviders?: ImageProviderOption[];
 }
 
 type MediaOAuthPrisma = Pick<PrismaClient, "$transaction" | "secret"> & SecretCleanupDeps["prisma"];
@@ -233,6 +242,49 @@ async function connectionProvider(
   return media.create({ apiKey: secret.credential.access, ...models });
 }
 
+/**
+ * One named connected account, for an explicit A/B choice. Never falls back to hosted credits:
+ * a missing or unreadable connection is simply unavailable.
+ */
+export async function resolveNamedImageSource(
+  deps: MediaSourceDeps,
+  scope: { userId: string; spaceId: string },
+  providerId: string,
+): Promise<ResolvedMediaSource | undefined> {
+  if (!connectionMedia(providerId)?.images) return undefined;
+  const connections = await mediaConnections(deps.prisma, scope.userId);
+  const connection = connections.find((item) => item.provider === providerId && item.media.images);
+  if (!connection?.media.images) return undefined;
+  const provider = await connectionProvider(deps, scope, connection.id, {
+    imageModel: connection.media.images.defaultModel.id,
+  });
+  return (
+    provider && {
+      record: {
+        kind: "connection",
+        connectionId: connection.id,
+        model: connection.media.images.defaultModel.id,
+      },
+      provider,
+    }
+  );
+}
+
+function imageProviderOptions(connections: MediaConnection[]): ImageProviderOption[] {
+  const options: ImageProviderOption[] = [];
+  for (const connection of connections) {
+    if (!connection.media.images || options.some((item) => item.provider === connection.provider)) {
+      continue;
+    }
+    options.push({
+      provider: connection.provider,
+      label: connection.label,
+      referenceImages: connection.media.referenceImages === true,
+    });
+  }
+  return options;
+}
+
 /** The provider that made, or will keep checking, a video job saved with this source. */
 export function mediaVideoProviderForSource(
   deps: MediaSourceDeps,
@@ -294,5 +346,9 @@ export async function resolveRunMediaSources(
         : fallback;
     };
   };
-  return { image: source("image", image), video: source("video", video) };
+  return {
+    image: source("image", image),
+    video: source("video", video),
+    imageProviders: imageProviderOptions(connections),
+  };
 }

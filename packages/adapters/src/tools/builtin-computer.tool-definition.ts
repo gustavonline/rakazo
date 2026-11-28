@@ -1,6 +1,7 @@
 import type { ConnectorTool } from "@rakazo/adapter-kit";
 import { PURCHASE_CARD_FIELDS } from "@rakazo/contracts";
 import { BROWSER_ACT_KINDS } from "../browser/browser-tools.js";
+import { generateImageTool } from "../media/media-image-tool.js";
 
 export const READ_FILE_MAX_BYTES = 250_000;
 export const READ_FILE_MAX_KB = READ_FILE_MAX_BYTES / 1000;
@@ -19,17 +20,7 @@ export function shellDescription(screenTool: "computer_observe" | "browser_snaps
 
 /** Media, computer, browser, file and desktop app tools. */
 export const computerTools: ConnectorTool[] = [
-  {
-    name: "generate_image",
-    description:
-      "Generate one image from a prompt and attach it to chat. Uses the deployment media model and may incur charges. Do not retry failed submissions automatically.",
-    inputSchema: {
-      type: "object",
-      properties: { prompt: { type: "string", minLength: 1, maxLength: 4000 } },
-      required: ["prompt"],
-    },
-    readOnly: false,
-  },
+  generateImageTool(),
   {
     name: "generate_video",
     description:

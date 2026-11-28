@@ -158,7 +158,7 @@ describe("attachment helpers", () => {
         { kind: "page", pageId: "p1", version: 3, title: "Signups" },
       ]),
     ).toBe(
-      "hello\n[image: shot.png]\n[file: brief.pdf (application/pdf, 99 bytes)]\n[page: Signups (pageId p1, version 3)]",
+      "hello\n[image: shot.png] (artifactId a1)\n[file: brief.pdf (application/pdf, 99 bytes)]\n[page: Signups (pageId p1, version 3)]",
     );
   });
 
