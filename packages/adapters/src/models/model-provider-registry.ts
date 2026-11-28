@@ -10,6 +10,10 @@ import { canonicalPiProviderId } from "@rakazo/contracts";
 import { bestEffort } from "@rakazo/logging";
 import type { MediaModelList } from "../media/media-models.js";
 import {
+  ANTIGRAVITY_IMAGE_MODELS,
+  AntigravityMediaGenerationProvider,
+} from "../providers/agent-cli/antigravity/antigravity-media.js";
+import {
   antigravityCliEnabled,
   isAntigravityProfileId,
   removeAntigravityProfileDir,
@@ -136,6 +140,10 @@ const openRouterVideo: MediaModelList = {
 const xaiImages: MediaModelList = {
   defaultModel: XAI_IMAGE_MODELS[0],
   models: async () => XAI_IMAGE_MODELS.map(({ id, label }) => ({ id, label })),
+};
+const antigravityImages: MediaModelList = {
+  defaultModel: ANTIGRAVITY_IMAGE_MODELS[0],
+  models: async () => ANTIGRAVITY_IMAGE_MODELS.map(({ id, label }) => ({ id, label })),
 };
 
 const subscriptionNames = {
@@ -306,6 +314,15 @@ export const modelProviders = {
       profileIdFromCredential: (credential) =>
         isAntigravityProfileId(credential.accountId) ? credential.accountId : undefined,
       removeProfile: (profileId) => removeAntigravityProfileDir(profileId),
+    },
+    media: {
+      images: antigravityImages,
+      supportsOAuth: true,
+      create: ({ apiKey, imageModel }) =>
+        new AntigravityMediaGenerationProvider({
+          apiKey,
+          imageModel: imageModel ?? antigravityImages.defaultModel.id,
+        }),
     },
   },
 } satisfies Record<string, ModelProviderDefinition>;
