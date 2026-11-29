@@ -40,19 +40,22 @@ describe("AntigravityMediaGenerationProvider", () => {
     const requests: Array<{ method: string; params: unknown }> = [];
     let permissionOutcome: unknown;
 
+    let sessionCwd = "";
     const startSession = vi.fn(
       (
         _cmd: string,
         _args: readonly string[],
-        _opts: unknown,
+        opts: { cwd: string },
         handlers: AntigravityImageHandlers,
       ) => {
+        sessionCwd = opts.cwd;
         const conn: AntigravityImageSession = {
           async request(method, params) {
             requests.push({ method, params });
             if (method === "initialize") return {};
             if (method === "session/new") return { sessionId: SESSION_ID };
             if (method === "session/prompt") {
+              await access(join(sessionCwd, "references", "reference-1.png"));
               permissionOutcome = await handlers.onRequest("session/request_permission", {
                 toolCall: { name: "run_command" },
               });
@@ -113,7 +116,7 @@ describe("AntigravityMediaGenerationProvider", () => {
       | Array<{ type?: string; text?: string; mimeType?: string; data?: string }>
       | undefined;
     expect(promptBlocks?.map((block) => block.type)).toEqual(["text", "image"]);
-    expect(promptBlocks?.[0]?.text).toContain("reference images");
+    expect(promptBlocks?.[0]?.text).toContain(join(sessionCwd, "references", "reference-1.png"));
     expect(promptBlocks?.[1]).toMatchObject({
       mimeType: "image/png",
       data: PNG_1X1.toString("base64"),

@@ -1,5 +1,14 @@
 import { spawn } from "node:child_process";
-import { lstat, mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { createInterface } from "node:readline";
@@ -25,6 +34,7 @@ import {
 } from "../../../media/media-generation-provider.js";
 import {
   ANTIGRAVITY_APP_DATA_DIR,
+  acquireAntigravityProfile,
   antigravityProfileArgs,
   antigravityProfileDir,
   antigravityProfileEnv,
@@ -168,12 +178,37 @@ function parseProfileIdFromMarker(marker: string): string {
   return profileId;
 }
 
+const REFERENCE_EXTENSIONS: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+};
+
+async function writeReferenceImages(
+  cwd: string,
+  references: MediaGenerationInput["referenceImages"],
+): Promise<string[]> {
+  if (!references?.length) return [];
+  const refDir = join(cwd, "references");
+  await mkdir(refDir, { recursive: true, mode: 0o700 });
+  const paths: string[] = [];
+  for (let i = 0; i < references.length; i++) {
+    const image = references[i]!;
+    const ext = REFERENCE_EXTENSIONS[image.mimeType] ?? "png";
+    const filePath = join(refDir, `reference-${i + 1}.${ext}`);
+    await writeFile(filePath, image.bytes, { mode: 0o600 });
+    paths.push(filePath);
+  }
+  return paths;
+}
+
 function antigravityImagePrompt(
   prompt: string,
   references: MediaGenerationInput["referenceImages"],
+  referencePaths: readonly string[],
 ): Array<Record<string, string>> {
-  const referenceNote = references?.length
-    ? " The image blocks after this text are reference images. Tell the subagent to use them as the picture to revise or continue, keeping what the prompt does not ask to change."
+  const referenceNote = referencePaths.length
+    ? ` Reference image file ${referencePaths.length === 1 ? "path" : "paths"} on disk: ${referencePaths.join(", ")}. Pass ${referencePaths.length === 1 ? "that exact reference file path" : "those exact reference file paths"} to the image-generator subagent so it edits or continues ${referencePaths.length === 1 ? "that image" : "those images"}, keeping everything the prompt does not ask to change.`
     : "";
   const blocks: Array<Record<string, string>> = [
     {
@@ -265,6 +300,7 @@ export class AntigravityMediaGenerationProvider implements MediaGenerationProvid
     const env = this.options.env ?? process.env;
     const profileId = parseProfileIdFromMarker(this.options.apiKey);
     const profileDir = antigravityProfileDir(profileId, env);
+    const releaseProfile = acquireAntigravityProfile(profileId, env);
     const cwd = await mkdtemp(join(tmpdir(), "rakazo-agy-img-"));
     const signal = deadlineSignal(IMAGE_DEADLINE_MS, context.signal);
 
@@ -329,14 +365,23 @@ export class AntigravityMediaGenerationProvider implements MediaGenerationProvid
       }
       sessionId = session.sessionId;
 
+      const referencePaths = await writeReferenceImages(cwd, input.referenceImages);
       await conn.request("session/prompt", {
         sessionId,
-        prompt: antigravityImagePrompt(parsed.data.prompt, input.referenceImages),
+        prompt: antigravityImagePrompt(parsed.data.prompt, input.referenceImages, referencePaths),
       });
 
-      const brainDir = join(profileDir, ANTIGRAVITY_APP_DATA_DIR, "brain", sessionId);
-      const image =
-        (await readGeneratedImageFromDir(brainDir)) ?? (await readGeneratedImageFromDir(cwd));
+      const brainRoot = join(profileDir, ANTIGRAVITY_APP_DATA_DIR, "brain");
+      const outputDirs = [
+        join(brainRoot, sessionId),
+        ...[...subagentSessionIds].map((id) => join(brainRoot, id)),
+        cwd,
+      ];
+      let image: GeneratedMedia | undefined;
+      for (const dir of outputDirs) {
+        image = await readGeneratedImageFromDir(dir);
+        if (image) break;
+      }
       if (!image) {
         throw new MediaGenerationError(classifyFailureFromMessage(assistantText));
       }
@@ -365,6 +410,7 @@ export class AntigravityMediaGenerationProvider implements MediaGenerationProvid
         "clean antigravity image temp dir",
         rm(cwd, { recursive: true, force: true }),
       );
+      void bestEffort("release antigravity image profile", releaseProfile());
     }
   }
 
