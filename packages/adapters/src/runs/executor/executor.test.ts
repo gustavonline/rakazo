@@ -5034,6 +5034,16 @@ describe("Natural replies (turnAcknowledgement)", () => {
   it("keeps the opening line when message_user is turned off", () => {
     const text = userTurnInstructions({
       botInstructions: "Bot instructions",
+      groupContext: undefined,
+      messagingContext: undefined,
+      redactedMemoryContext: undefined,
+      redactedScratchpadContext: undefined,
+      hasHistoricalContext: false,
+      agentEnvironmentInstruction: undefined,
+      botDirectory: undefined,
+      pluginLine: undefined,
+      agentSkillsLine: undefined,
+      taughtSkillsLine: undefined,
       computerInstruction: "",
       pageBrowserAllowed: true,
       workspaceInstruction: "",
