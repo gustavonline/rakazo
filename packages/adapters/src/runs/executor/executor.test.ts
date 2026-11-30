@@ -47,8 +47,11 @@ import {
   messagesModeReplyGuidance,
   REACTION_SILENT_REPLY_GUIDANCE,
   ROUTINE_SILENT_REPLY_GUIDANCE,
+  replyGuidanceForOfferedTools,
   runReplyGuidance,
   TURN_ACKNOWLEDGEMENT_GUIDANCE,
+  teammateWakeGuidance,
+  turnAcknowledgementGuidance,
   turnAcknowledgementMessagesGuidance,
 } from "../assembly/run-replies.prompt.js";
 import { createRunWorkspaceCheckpoint } from "../lifecycle/run-lifecycle.js";
@@ -4955,26 +4958,46 @@ describe("opening status line", () => {
     expect(longWorkProgressGuidance()).toContain("never to announce that you are starting");
   });
 
-  it("asks for one opening line on turns the user started", () => {
+  it("gives turns the user started OpenBot's natural style", () => {
     for (const trigger of ["user", "messaging", "follow_up"]) {
-      expect(runReplyGuidance(trigger, "chat", on)).toBe(TURN_ACKNOWLEDGEMENT_GUIDANCE);
+      expect(runReplyGuidance(trigger, "chat", on)).toBe(turnAcknowledgementGuidance());
       expect(runReplyGuidance(trigger, "messages", on)).toBe(turnAcknowledgementMessagesGuidance());
     }
-    expect(TURN_ACKNOWLEDGEMENT_GUIDANCE).toContain(
-      "If you use a tool, first write one plain line: what you understood and check first, not which tool.",
+    for (const guidance of [turnAcknowledgementGuidance(), turnAcknowledgementMessagesGuidance()]) {
+      expect(guidance).toContain(
+        "in your own words, not a stock confirmation, what you understood and check first; name the work, not tools; for a long job, add the expected time.",
+      );
+      expect(guidance).toContain("that line says who gets it and what comes back");
+      expect(guidance).toContain("only for a plan-changing finding, a failure, or a decision");
+      expect(guidance).toContain("when they ask for no status line or progress updates");
+      expect(guidance).not.toContain("never to announce");
+    }
+    expect(turnAcknowledgementGuidance()).toContain("Send such a later line with message_user");
+    expect(turnAcknowledgementMessagesGuidance()).toContain(
+      "before the first tool call, call message_user",
     );
-    expect(TURN_ACKNOWLEDGEMENT_GUIDANCE).toContain(
-      "when they ask for no status line or progress updates, write none",
+  });
+
+  it("lets a bot woken by a teammate's message tell the person only what changes the plan", () => {
+    expect(runReplyGuidance("bot_message", "chat", { turnAcknowledgement: true })).toBe(
+      teammateWakeGuidance(),
     );
-    expect(TURN_ACKNOWLEDGEMENT_GUIDANCE).not.toContain("never to announce");
-    expect(turnAcknowledgementMessagesGuidance()).toContain("first call message_user");
+    expect(teammateWakeGuidance()).toContain(
+      "Routine news, acknowledgements and progress need no word",
+    );
+    expect(teammateWakeGuidance()).toContain(
+      "changes the plan, reports a failure, or needs the person's decision",
+    );
+    expect(runReplyGuidance("bot_message", "chat")).toBe(longWorkProgressGuidance());
+    expect(replyGuidanceForOfferedTools(teammateWakeGuidance(), new Set(["message_user"]))).toBe(
+      "Always put the complete final answer in your normal reply.",
+    );
   });
 
   it("keeps routines, webhooks, bot messages and other people's turns as they are", () => {
     expect(runReplyGuidance("routine", "chat", on)).toBe(ROUTINE_SILENT_REPLY_GUIDANCE);
     expect(runReplyGuidance("webhook", "chat", on)).toBe(ROUTINE_SILENT_REPLY_GUIDANCE);
     expect(runReplyGuidance("reaction", "chat", on)).toBe(REACTION_SILENT_REPLY_GUIDANCE);
-    expect(runReplyGuidance("bot_message", "chat", on)).toBe(longWorkProgressGuidance());
     expect(runReplyGuidance("call_end", "chat", on)).toBe(longWorkProgressGuidance());
     // A chat-app message from someone else, or a follow-up the bot set itself.
     for (const trigger of ["messaging", "follow_up", "user"]) {
@@ -4990,12 +5013,13 @@ describe("opening status line", () => {
       computerInstruction: "",
       pageBrowserAllowed: true,
       workspaceInstruction: "",
-      replyGuidance: TURN_ACKNOWLEDGEMENT_GUIDANCE,
+      replyGuidance: turnAcknowledgementGuidance(),
       disabledBuiltinTools: new Set(["message_user"]),
     })
       .filter(Boolean)
       .join("\n");
     expect(TURN_ACKNOWLEDGEMENT_GUIDANCE).not.toContain("message_user");
     expect(text).toContain(TURN_ACKNOWLEDGEMENT_GUIDANCE);
+    expect(text).not.toContain("Send such a later line with message_user");
   });
 });

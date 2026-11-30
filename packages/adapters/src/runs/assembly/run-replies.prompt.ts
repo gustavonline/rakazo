@@ -16,15 +16,30 @@ export function messagesModeReplyGuidance(maxLength = messageUserMaxLength()): s
 }
 
 /**
- * The opt-in opening status line (OpenBot's natural turn reminder): one plain line on what the bot
- * understood and checks first, a short line along the way on long work, then a short final answer.
- * Chat mode writes the lines as text before tool calls, which a user-started turn shows in chat.
+ * The opt-in natural turn style (turnAcknowledgement), ported from OpenBot's "Natural" response
+ * style (STYLE_OPENING and NATURAL_TURN_REMINDER): one line in the bot's own words before the first
+ * tool call, which Rakazo posts at once; afterwards a line only for a plan-changing finding, a
+ * failure or a need for the person; then a short result. This base names no tool, so it stays
+ * when message_user is turned off.
  */
 export const TURN_ACKNOWLEDGEMENT_GUIDANCE =
-  "If you use a tool, first write one plain line: what you understood and check first, not which tool. When the work will take minutes, write one more short line along the way, not one per tool call, and do not narrate routine steps. Then give a short final answer with the complete result after your last tool call. Write these lines in the user's reply language. Thinking stays private. The user's instructions come first: when they ask for no status line or progress updates, write none and give only the result.";
+  "Answer in plain words, shortest complete answer first; no filler, apologies, or recaps. If no tool is needed, just answer. Otherwise write one line before the first tool call: in your own words, not a stock confirmation, what you understood and check first; name the work, not tools; for a long job, add the expected time. When you hand work to a teammate, that line says who gets it and what comes back. Rakazo shows this line at once. After it, no preambles: write to the person again before the result only for a plan-changing finding, a failure, or a decision they must make, never for routine progress. End with the result, a few words for each technical term, what you could not check, and anything a read-only task still wrote, such as temp files. Until a teammate replies, say you wait; never claim a reply or a check you have no result for. Match the person's tone and length; keep the reply short, not the work. Write these lines in the person's reply language. Thinking stays private. The person's instructions come first: when they ask for no status line or progress updates, write none and give only the result.";
+
+/** The natural turn style in chat mode: the base plus how a later line reaches the person at once. */
+export function turnAcknowledgementGuidance(maxLength = messageUserMaxLength()): string {
+  return `${TURN_ACKNOWLEDGEMENT_GUIDANCE} Send such a later line with message_user, one short sentence under ${maxLength} characters; text between tool calls is not shown until the turn ends. Never put the result in message_user.`;
+}
 
 export function turnAcknowledgementMessagesGuidance(maxLength = messageUserMaxLength()): string {
-  return `Text you write while working is private and never shown to the person. If you use a tool, first call message_user with one plain line: what you understood and check first, not which tool. When the work will take minutes, send one more short line along the way with message_user, not one per tool call. Keep each under ${maxLength} characters and in the user's reply language. Your final answer, the text you write after your last tool call, is shown: keep it short and put the complete result there, never in message_user. The user's instructions come first: when they ask for no status line or progress updates, send none and give only the result.`;
+  return `Text you write while working is private and never shown to the person. Answer in plain words, shortest complete answer first; no filler, apologies, or recaps. If no tool is needed, just answer. Otherwise, before the first tool call, call message_user with one line: in your own words, not a stock confirmation, what you understood and check first; name the work, not tools; for a long job, add the expected time. When you hand work to a teammate, that line says who gets it and what comes back. After it, call message_user again only for a plan-changing finding, a failure, or a decision the person must make, never for routine progress. Keep each under ${maxLength} characters and in the person's reply language. Your final answer, the text you write after your last tool call, is shown: keep it short and put the complete result there, never in message_user, with a few words for each technical term and what you could not check. Until a teammate replies, say you wait. The person's instructions come first: when they ask for no status line or progress updates, send none and give only the result.`;
+}
+
+/**
+ * A teammate's message woke a bot with the natural turn style on. Routine news stays quiet; one
+ * short line reaches the person at once when the news changes the plan, fails or needs them.
+ */
+export function teammateWakeGuidance(maxLength = messageUserMaxLength()): string {
+  return `A teammate's message woke you, and the person may not be watching. Routine news, acknowledgements and progress need no word to the person. When the message changes the plan, reports a failure, or needs the person's decision, first call message_user with one short line under ${maxLength} characters in the person's reply language: what changed and what you do now. Rakazo shows it at once. Send at most one such line unless something new changes the plan again, and never put a full result or report in it.`;
 }
 
 /**
@@ -35,6 +50,15 @@ export function turnAcknowledgementApplies(trigger: string, ownerStartedRun: boo
   return (
     ownerStartedRun && (trigger === "user" || trigger === "messaging" || trigger === "follow_up")
   );
+}
+
+/** Runs the natural turn style shapes: turns the user started, and wakes by a teammate's message. */
+export function naturalTurnApplies(
+  trigger: string,
+  ownerStartedRun: boolean,
+): "user_turn" | "teammate_wake" | null {
+  if (turnAcknowledgementApplies(trigger, ownerStartedRun)) return "user_turn";
+  return trigger === "bot_message" ? "teammate_wake" : null;
 }
 
 export const ROUTINE_SILENT_REPLY_GUIDANCE = `If this routine's prompt, or the instructions it points to, says to stay silent when there is nothing to report, the entire final assistant reply must be exactly ${NO_RESPONSE} — no surrounding prose, no variants, no progress updates, no all-clear, and no meta note that you are staying silent. An instruction to leave the reply empty or write nothing means the same: reply ${NO_RESPONSE}. Do not call message_user unless you have something to report. Nobody is waiting on this run: call ask_user only for a real decision the person must make, never to end the turn without writing.`;
@@ -96,13 +120,16 @@ export function runReplyGuidance(
   replyMode: ReplyMode = "chat",
   options?: { turnAcknowledgement?: boolean; ownerStartedRun?: boolean },
 ): string {
-  const acknowledge =
-    options?.turnAcknowledgement === true &&
-    turnAcknowledgementApplies(trigger, options.ownerStartedRun === true);
+  const natural =
+    options?.turnAcknowledgement === true
+      ? naturalTurnApplies(trigger, options.ownerStartedRun === true)
+      : null;
+  // A bot message run is always in chat mode (runReplyMode).
+  if (natural === "teammate_wake") return teammateWakeGuidance();
   if (replyMode === "messages") {
-    return acknowledge ? turnAcknowledgementMessagesGuidance() : messagesModeReplyGuidance();
+    return natural ? turnAcknowledgementMessagesGuidance() : messagesModeReplyGuidance();
   }
-  if (acknowledge) return TURN_ACKNOWLEDGEMENT_GUIDANCE;
+  if (natural) return turnAcknowledgementGuidance();
   if (trigger === "reaction") return REACTION_SILENT_REPLY_GUIDANCE;
   if (isBackgroundRunTrigger(trigger)) return TICKET_SILENT_REPLY_GUIDANCE;
   return runAllowsSilentEmpty(trigger) ? ROUTINE_SILENT_REPLY_GUIDANCE : longWorkProgressGuidance();
@@ -114,6 +141,10 @@ export function replyGuidanceForOfferedTools(
 ): string | undefined {
   if (!disabled?.has("message_user")) return guidance;
   if (guidance === longWorkProgressGuidance()) {
+    return "Always put the complete final answer in your normal reply.";
+  }
+  if (guidance === turnAcknowledgementGuidance()) return TURN_ACKNOWLEDGEMENT_GUIDANCE;
+  if (guidance === teammateWakeGuidance()) {
     return "Always put the complete final answer in your normal reply.";
   }
   if (guidance === REACTION_SILENT_REPLY_GUIDANCE) {

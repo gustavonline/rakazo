@@ -104,6 +104,8 @@ async function runTurn(
     repliesToRequest?: boolean;
     /** The run is in the bot's own chat, where a delegated request's answer can stay quiet. */
     ownThread?: boolean;
+    /** The bot's natural turn style setting (turnAcknowledgement). */
+    turnAcknowledgement?: boolean;
   } = {},
 ) {
   vi.mocked(loadBotMessageContext).mockResolvedValue({
@@ -206,6 +208,7 @@ async function runTurn(
         computerSwitching: false,
         memoryScope: null,
         replyMode: options.replyMode ?? "chat",
+        turnAcknowledgement: options.turnAcknowledgement ?? false,
         computer: { id: "computer-1", scope: "dedicated" },
         spawnKey: options.firstBot ? FIRST_BOT_SPAWN_KEY : null,
       })),
@@ -2600,5 +2603,84 @@ describe("monitor-only group handoffs", () => {
         blocks: [{ kind: "text", text: "The interview overlaps your dentist appointment." }],
       }),
     );
+  });
+});
+
+describe("the natural turn style (turnAcknowledgement)", () => {
+  const sentTexts = (messages: { blocks: MessageBlock[] }[]) =>
+    messages.map((message) =>
+      message.blocks.map((block) => ("text" in block ? block.text : "")).join(""),
+    );
+  const finalText = (finalizeRun: Awaited<ReturnType<typeof runTurn>>["finalizeRun"]) =>
+    finalizeRun.mock.calls[0]![0].blocks.filter((block) => block.kind === "text")
+      .map((block) => block.text)
+      .join("");
+  const updates = (lines: string[]) =>
+    async function* (request: AgentRunRequest): AsyncGenerator<AgentRuntimeEvent> {
+      for (const [index, message] of lines.entries()) {
+        const executionId = `call-${index}`;
+        yield { type: "tool", name: "message_user", args: { message }, executionId };
+        await request.executeTool!("message_user", { message }, executionId);
+      }
+      yield { type: "text", text: "Done." };
+      yield { type: "done", text: "" };
+    };
+
+  it("posts the opening line of a fresh turn the person started at once, and only that line", async () => {
+    const notes = ["Checking March's invoices first; about a minute.", "Now the totals."];
+    const on = await runTurn("All done.", false, notes, [], "fyi", { turnAcknowledgement: true });
+    expect(sentTexts(on.messages)).toEqual([notes[0]]);
+    expect(finalText(on.finalizeRun)).toBe("All done.");
+    // Off, the same turn posts nothing before the result, as before.
+    const off = await runTurn("All done.", false, notes);
+    expect(sentTexts(off.messages)).toEqual([]);
+    expect(finalText(off.finalizeRun)).toBe("All done.");
+  });
+
+  it("posts a later message_user line at once, within the per-run cap", async () => {
+    const lines = ["Opening.", "The API changed; switching plan.", "Blocked on a login.", "Four."];
+    const on = await runTurn("", false, undefined, [], "fyi", {
+      turnAcknowledgement: true,
+      runtime: updates(lines),
+    });
+    expect(sentTexts(on.messages)).toEqual(lines.slice(0, 3));
+    const off = await runTurn("", false, undefined, [], "fyi", { runtime: updates(lines) });
+    expect(sentTexts(off.messages)).toEqual([]);
+  });
+
+  it("lets a bot woken by a teammate's message tell the person one line at once", async () => {
+    const line = ["Research found the vendor dropped the plan; I'm pausing the order."];
+    const on = await runTurn("", true, undefined, [], "fyi", {
+      turnAcknowledgement: true,
+      runtime: updates(line),
+    });
+    expect(sentTexts(on.messages)).toContain(line[0]);
+    const off = await runTurn("", true, undefined, [], "fyi", { runtime: updates(line) });
+    expect(sentTexts(off.messages)).not.toContain(line[0]);
+  });
+
+  it("holds the opening line back in a group send that named nobody", async () => {
+    const notes = ["Checking March's invoices first."];
+    const group = await runTurn("Done.", false, notes, [], "fyi", {
+      turnAcknowledgement: true,
+      group: { optional: true },
+    });
+    expect(sentTexts(group.messages)).not.toContain(notes[0]);
+  });
+
+  it("keeps routines and reactions as they are", async () => {
+    const line = ["Checking the feeds."];
+    const routine = await runTurn("", false, undefined, [], "fyi", {
+      trigger: "routine",
+      turnAcknowledgement: true,
+      runtime: updates(line),
+    });
+    expect(sentTexts(routine.messages)).not.toContain(line[0]);
+    const notes = ["Checking March's invoices first."];
+    const reaction = await runTurn("Done.", false, notes, [], "fyi", {
+      trigger: "reaction",
+      turnAcknowledgement: true,
+    });
+    expect(sentTexts(reaction.messages)).not.toContain(notes[0]);
   });
 });

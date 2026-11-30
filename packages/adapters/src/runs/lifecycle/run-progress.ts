@@ -20,6 +20,7 @@ import type { ReplyState, RunContext } from "../assembly/run-context.js";
 import { publishMessage } from "../assembly/run-messages.js";
 import {
   messageBlocksText,
+  naturalTurnApplies,
   runAllowsSilentEmpty,
   runPromotesMidTurnNarration,
 } from "../assembly/run-replies.prompt.js";
@@ -34,6 +35,7 @@ import {
   clampUserProgressMessage,
   extractNarrationText,
   isUserProgressClientNonce,
+  MID_TURN_PROGRESS_MAX_PER_RUN,
   midTurnProgressBudgetAllows,
   narrationStatusLine,
   USER_PROGRESS_MESSAGE_MAX_LENGTH,
@@ -104,6 +106,35 @@ export function canPublishDurableProgress(reply: ReplyState) {
   return (
     reply.steeringReplyPending ||
     midTurnProgressBudgetAllows(progressSinceBudgetStart(reply), Date.now() - reply.turnStartedAtMs)
+  );
+}
+
+/**
+ * With the natural turn style on (the bot's turnAcknowledgement), its lines reach the person at
+ * once instead of after the first minute, within the same per-run cap. It covers turns the person
+ * started and wakes by a teammate's message.
+ */
+export function naturalTurnProgressAllows(
+  ctx: Pick<RunContext, "bot" | "run" | "source" | "state">,
+) {
+  return (
+    ctx.bot.turnAcknowledgement === true &&
+    naturalTurnApplies(ctx.run.trigger, ctx.source.ownerStartedRun === true) !== null &&
+    progressSinceBudgetStart(ctx.state.reply) < MID_TURN_PROGRESS_MAX_PER_RUN
+  );
+}
+
+/**
+ * The opening line: with the natural turn style on, the first text before a step is posted. A run
+ * that may still end silently (a group send that named nobody) keeps it back.
+ */
+export function naturalOpeningLineDue(ctx: RunContext) {
+  return (
+    narrationBecomesMessages(ctx) &&
+    !ctx.groupReplyOptional &&
+    !ctx.allowSilentEmptyRun &&
+    naturalTurnProgressAllows(ctx) &&
+    ctx.state.reply.midTurnProgressCount === 0
   );
 }
 
@@ -303,7 +334,9 @@ export async function publishMidTurnNarration(ctx: RunContext, beforeConnectCard
   const promotes = runPromotesMidTurnNarration(run.trigger);
   if (
     text.length <= USER_PROGRESS_MESSAGE_MAX_LENGTH &&
-    (canPublishDurableNarration(ctx) || (beforeConnectCard && narrationBecomesMessages(ctx)))
+    (canPublishDurableNarration(ctx) ||
+      naturalOpeningLineDue(ctx) ||
+      (beforeConnectCard && narrationBecomesMessages(ctx)))
   ) {
     reply.workingNotes.length = 0;
     reply.narrationStatusShowing = false;

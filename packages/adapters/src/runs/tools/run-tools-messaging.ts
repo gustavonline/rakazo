@@ -26,6 +26,7 @@ import {
   canPostLongTaskHeadsUp,
   canPublishDurableProgress,
   flushProgress,
+  naturalTurnProgressAllows,
   publishInterimMessage,
   publishMidTurnNarration,
   showNarrationStatus,
@@ -308,7 +309,8 @@ export const messagingTools: ToolHandlers = {
       !repeat &&
       ctx.replyMode === "chat" &&
       !canPublishDurableProgress(reply) &&
-      !canPostLongTaskHeadsUp(ctx)
+      !canPostLongTaskHeadsUp(ctx) &&
+      !naturalTurnProgressAllows(ctx)
     ) {
       reply.workingNotes.length = 0;
       reply.lastDiscardedMidTurnNarration = text;
