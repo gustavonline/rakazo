@@ -67,12 +67,15 @@ export function SettingsCard({ children }: { children: ReactNode }) {
 export function SwitchRow({
   id,
   label,
+  detail,
   checked,
   disabled,
   onChange,
 }: {
   id: string;
   label: ReactNode;
+  /** A short line under the label on what the switch does. */
+  detail?: ReactNode;
   checked: boolean;
   disabled?: boolean;
   onChange: (checked: boolean) => void;
@@ -82,7 +85,14 @@ export function SwitchRow({
       htmlFor={id}
       className="flex min-h-12 cursor-pointer items-center justify-between gap-3 text-body text-foreground"
     >
-      {label}
+      {detail ? (
+        <span className="flex min-w-0 flex-col gap-0.5 py-2">
+          <span>{label}</span>
+          <span className="text-caption text-muted-foreground">{detail}</span>
+        </span>
+      ) : (
+        label
+      )}
       <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onChange} />
     </label>
   );

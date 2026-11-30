@@ -600,7 +600,8 @@ function BotSettings() {
             </SettingsGroup>
             <SettingsGroup>
               <SettingsSwitch
-                label={t`Opening status line`}
+                label={t`Natural replies`}
+                detail={t`Says first what it understood, posts updates at once only when the plan changes, and passes on a teammate's news only when it matters.`}
                 value={turnAcknowledgement.value}
                 disabled={saving.pending}
                 onChange={(value) => {

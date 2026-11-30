@@ -221,6 +221,7 @@ export const fleetTools: ConnectorTool[] = [
         },
         // Explained in the update_bot instructions; kept short for the listed-tool budget.
         dailyCheckIns: { type: "boolean" },
+        // "Natural replies" in settings.
         turnAcknowledgement: { type: "boolean" },
         notifyOnFinish: {
           type: "boolean",

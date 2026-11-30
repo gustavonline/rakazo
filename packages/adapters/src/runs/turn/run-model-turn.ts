@@ -238,6 +238,7 @@ function modelTurnRequest(
       replyGuidance: runReplyGuidance(run.trigger, replyMode, {
         turnAcknowledgement: bot.turnAcknowledgement,
         ownerStartedRun,
+        peerMessage: ctx.source.peerMessage,
       }),
       // These runs get a narrow tool set, so guidance names only the tools they have.
       disabledBuiltinTools:

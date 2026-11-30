@@ -158,7 +158,7 @@ export async function prepareChildBotUpdate(
   if (patch.dailyCheckIns !== undefined)
     lines.push(`Daily check-ins: ${onOff(patch.dailyCheckIns)}`);
   if (patch.turnAcknowledgement !== undefined)
-    lines.push(`Opening status line: ${onOff(patch.turnAcknowledgement)}`);
+    lines.push(`Natural replies: ${onOff(patch.turnAcknowledgement)}`);
   if (color !== undefined) lines.push(`Avatar: ${color}`);
   if (settings.autoSpeak !== undefined) lines.push(`Read aloud: ${onOff(settings.autoSpeak)}`);
   if (settings.voiceId !== undefined) {

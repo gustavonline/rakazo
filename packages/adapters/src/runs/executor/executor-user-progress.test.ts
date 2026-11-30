@@ -2659,6 +2659,81 @@ describe("the natural turn style (turnAcknowledgement)", () => {
     expect(sentTexts(off.messages)).not.toContain(line[0]);
   });
 
+  const lineOnly = (message: string) =>
+    async function* (request: AgentRunRequest): AsyncGenerator<AgentRuntimeEvent> {
+      yield { type: "tool", name: "message_user", args: { message }, executionId: "call-0" };
+      await request.executeTool!("message_user", { message }, "call-0");
+      yield { type: "done", text: "" };
+    };
+
+  it.each([
+    ["request", false],
+    ["question", false],
+    ["result", true],
+    ["status", true],
+  ] as const)(
+    "keeps a teammate's %s on the usual timing (answers own request: %s)",
+    async (intent, repliesToRequest) => {
+      vi.mocked(returnBotMessageOutcome).mockClear();
+      const line = "Looked into it: the invoice is paid.";
+      const on = await runTurn("", true, undefined, [], intent, {
+        turnAcknowledgement: true,
+        repliesToRequest,
+        runtime: lineOnly(line),
+      });
+      // The line is not posted at once, so it cannot stand in for the answer the requester gets
+      // or be relayed a second time; it ends the turn as its reply, as with the setting off.
+      expect(sentTexts(on.messages)).not.toContain(line);
+      expect(finalText(on.finalizeRun)).toBe(line);
+      if (intent === "request" || intent === "question") {
+        expect(returnBotMessageOutcome).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.anything(),
+          expect.anything(),
+          line,
+          "result",
+        );
+      }
+    },
+  );
+
+  it("keeps a message_user line in a group send that named nobody on the usual timing", async () => {
+    const line = ["Checking the shared calendar."];
+    const group = await runTurn("", false, undefined, [], "fyi", {
+      turnAcknowledgement: true,
+      group: { optional: true },
+      runtime: updates(line),
+    });
+    expect(sentTexts(group.messages)).not.toContain(line[0]);
+  });
+
+  it("posts only the message_user line when text comes right before it", async () => {
+    const opening = "Let me look at March first.";
+    const line = "Checking March's invoices; about a minute.";
+    const on = await runTurn("", false, undefined, [], "fyi", {
+      turnAcknowledgement: true,
+      runtime: async function* (request) {
+        yield { type: "text", text: opening };
+        yield { type: "tool", name: "message_user", args: { message: line }, executionId: "c0" };
+        await request.executeTool!("message_user", { message: line }, "c0");
+        yield { type: "text", text: "Done." };
+        yield { type: "done", text: "" };
+      },
+    });
+    expect(sentTexts(on.messages)).toEqual([line]);
+  });
+
+  it("posts no opening line for text after an earlier step or spanning lines", async () => {
+    const late = await runTurn("All done.", false, ["", "", "Now the totals."], [], "fyi", {
+      turnAcknowledgement: true,
+    });
+    expect(sentTexts(late.messages)).toEqual([]);
+    const second = await runTurn("All done.", false, ["Checking.\n\nThen the totals."], [], "fyi", {
+      turnAcknowledgement: true,
+    });
+    expect(sentTexts(second.messages)).toEqual([]);
+  });
+
   it("holds the opening line back in a group send that named nobody", async () => {
     const notes = ["Checking March's invoices first."];
     const group = await runTurn("Done.", false, notes, [], "fyi", {

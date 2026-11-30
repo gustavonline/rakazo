@@ -112,29 +112,42 @@ export function canPublishDurableProgress(reply: ReplyState) {
 /**
  * With the natural turn style on (the bot's turnAcknowledgement), its lines reach the person at
  * once instead of after the first minute, within the same per-run cap. It covers turns the person
- * started and wakes by a teammate's message.
+ * started and wakes by a teammate's update that ends quietly. A user turn that may still end
+ * silently (a group send that named nobody, another person's chat-app message, a group follow-up)
+ * keeps the usual timing, so a bot that stays out of it has posted nothing.
  */
 export function naturalTurnProgressAllows(
-  ctx: Pick<RunContext, "bot" | "run" | "source" | "state">,
+  ctx: Pick<
+    RunContext,
+    "bot" | "run" | "source" | "state" | "groupReplyOptional" | "allowSilentEmptyRun"
+  >,
 ) {
-  return (
-    ctx.bot.turnAcknowledgement === true &&
-    naturalTurnApplies(ctx.run.trigger, ctx.source.ownerStartedRun === true) !== null &&
-    progressSinceBudgetStart(ctx.state.reply) < MID_TURN_PROGRESS_MAX_PER_RUN
+  if (ctx.bot.turnAcknowledgement !== true) return false;
+  const kind = naturalTurnApplies(
+    ctx.run.trigger,
+    ctx.source.ownerStartedRun === true,
+    ctx.source.peerMessage,
   );
+  if (kind === null) return false;
+  if (kind === "user_turn" && (ctx.groupReplyOptional || ctx.allowSilentEmptyRun)) return false;
+  return progressSinceBudgetStart(ctx.state.reply) < MID_TURN_PROGRESS_MAX_PER_RUN;
 }
 
 /**
- * The opening line: with the natural turn style on, the first text before a step is posted. A run
- * that may still end silently (a group send that named nobody) keeps it back.
+ * The opening line: with the natural turn style on, one short line written before the run's first
+ * tool call is posted at once. Text after an earlier step, a second line of narration, or text
+ * that spans lines is not an opening line and keeps the usual timing.
  */
-export function naturalOpeningLineDue(ctx: RunContext) {
+export function naturalOpeningLineDue(ctx: RunContext, text: string, narrationBefore: string) {
+  const { reply } = ctx.state;
   return (
     narrationBecomesMessages(ctx) &&
-    !ctx.groupReplyOptional &&
-    !ctx.allowSilentEmptyRun &&
     naturalTurnProgressAllows(ctx) &&
-    ctx.state.reply.midTurnProgressCount === 0
+    reply.midTurnProgressCount === 0 &&
+    !narrationBefore.trim() &&
+    new Set(reply.toolCalls.map((call) => call.executionId)).size <= 1 &&
+    !text.includes("\n") &&
+    text.length <= USER_PROGRESS_MESSAGE_MAX_LENGTH
   );
 }
 
@@ -317,13 +330,18 @@ export async function flushProgress(ctx: RunContext) {
  * and it fits; otherwise it is a note on that step, kept out of the reply. Returns the note so
  * the caller can show it as the working line.
  */
-export async function publishMidTurnNarration(ctx: RunContext, beforeConnectCard = false) {
+export async function publishMidTurnNarration(
+  ctx: RunContext,
+  beforeConnectCard = false,
+  { openingLine = true }: { openingLine?: boolean } = {},
+) {
   const { run } = ctx;
   const { reply } = ctx.state;
   const extracted = extractNarrationText(reply.messageSegments, reply.currentTextSegment);
   reply.messageSegments = extracted.remaining;
   reply.currentTextSegment = "";
   const text = redactSecretsAfter(reply.narrationSoFar, extracted.text, ctx.secrets).trim();
+  const narrationBefore = reply.narrationSoFar;
   reply.narrationSoFar += extracted.text;
   if (!text) return undefined;
   reply.assembled = "";
@@ -335,7 +353,7 @@ export async function publishMidTurnNarration(ctx: RunContext, beforeConnectCard
   if (
     text.length <= USER_PROGRESS_MESSAGE_MAX_LENGTH &&
     (canPublishDurableNarration(ctx) ||
-      naturalOpeningLineDue(ctx) ||
+      (openingLine && naturalOpeningLineDue(ctx, text, narrationBefore)) ||
       (beforeConnectCard && narrationBecomesMessages(ctx)))
   ) {
     reply.workingNotes.length = 0;

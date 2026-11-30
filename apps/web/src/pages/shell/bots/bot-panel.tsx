@@ -698,7 +698,13 @@ export function BotSettings({
               />
               <SwitchRow
                 id={`${ids}-turn-acknowledgement`}
-                label={<Trans>Opening status line</Trans>}
+                label={<Trans>Natural replies</Trans>}
+                detail={
+                  <Trans>
+                    Says first what it understood, posts updates at once only when the plan changes,
+                    and passes on a teammate's news only when it matters.
+                  </Trans>
+                }
                 checked={turnAcknowledgement}
                 disabled={saving}
                 onChange={(checked) => {

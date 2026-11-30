@@ -291,7 +291,12 @@ export const messagingTools: ToolHandlers = {
     // allowance meant for that answer.
     const answering = reply.steeringReplyPending;
     reply.steeringReplyPending = false;
-    await showNarrationStatus(ctx, await publishMidTurnNarration(ctx));
+    // The line itself is what the person reads, so text written before it is not posted as an
+    // opening line too, which would show the same news twice.
+    await showNarrationStatus(
+      ctx,
+      await publishMidTurnNarration(ctx, false, { openingLine: false }),
+    );
     // A mid-task message handled meanwhile may have granted a new allowance; keep it.
     reply.steeringReplyPending ||= answering;
     const result = truncated

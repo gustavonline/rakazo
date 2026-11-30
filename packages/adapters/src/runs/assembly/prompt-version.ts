@@ -86,7 +86,10 @@ export function promptVersionParts() {
       runReplyGuidance("user", "messages"),
       runReplyGuidance("user", "chat", { turnAcknowledgement: true, ownerStartedRun: true }),
       runReplyGuidance("user", "messages", { turnAcknowledgement: true, ownerStartedRun: true }),
-      runReplyGuidance("bot_message", "chat", { turnAcknowledgement: true }),
+      runReplyGuidance("bot_message", "chat", {
+        turnAcknowledgement: true,
+        peerMessage: { intent: "fyi" },
+      }),
     ],
     replyQuote: messageToAgentHistoryText({
       id: "m2",

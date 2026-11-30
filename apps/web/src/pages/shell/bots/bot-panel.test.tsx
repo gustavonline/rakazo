@@ -316,9 +316,14 @@ it("shows the profile and folds the settings away", async () => {
   const card = settings.firstElementChild!;
   expect(
     [...card.querySelectorAll('label, button[id$="-model"]')].map(
-      (node) => node.firstChild?.textContent,
+      // A row with a detail line holds its label in the first span.
+      (node) =>
+        (node.firstChild instanceof Element
+          ? node.firstChild.querySelector("span")
+          : node.firstChild
+        )?.textContent,
     ),
-  ).toEqual(["Model", "Notifications", "Opening status line", "Own computer"]);
+  ).toEqual(["Model", "Notifications", "Natural replies", "Own computer"]);
 });
 
 describe("BotSettings model choices", () => {

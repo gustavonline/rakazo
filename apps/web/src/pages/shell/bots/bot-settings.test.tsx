@@ -222,14 +222,14 @@ describe("BotSettings rarely changed settings", () => {
   });
 });
 
-describe("BotSettings opening status line", () => {
+describe("BotSettings Natural replies", () => {
   it("starts off and saves only that setting when switched on", async () => {
     const onSave = vi.fn<(patch: SavePatch) => Promise<void>>(async () => undefined);
     await renderSettings(onSave);
     const toggle = container.querySelector<HTMLButtonElement>('[id$="-turn-acknowledgement"]')!;
-    expect(
-      container.querySelector('label[for$="-turn-acknowledgement"]')?.textContent?.trim(),
-    ).toBe("Opening status line");
+    const label = container.querySelector('label[for$="-turn-acknowledgement"]')?.textContent;
+    expect(label).toContain("Natural replies");
+    expect(label).toContain("passes on a teammate's news only when it matters");
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     await act(async () => toggle.click());
     await flush();
