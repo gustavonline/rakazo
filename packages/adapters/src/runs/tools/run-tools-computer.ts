@@ -68,6 +68,8 @@ import type { RunContext } from "../assembly/run-context.js";
 import { addRunSecrets, recordVaultUse } from "../assembly/run-context.js";
 import { builtinOffered } from "../assembly/run-instructions.prompt.js";
 import { computerScreenToolResult } from "../lifecycle/run-lifecycle.js";
+import { actBrowserStepwise, runComputerActionsStepwise } from "../turn/screen-steps.js";
+import type { ScreenControl } from "../turn/screen-turn.js";
 import { awaitScreenTurn } from "../turn/screen-turn.js";
 import { DESKTOP_HELD_FOR_TAKEOVER_MESSAGE } from "../turn/takeover-resume.prompt.js";
 import { settleMsArg } from "../turn/tool-text.js";
@@ -158,7 +160,11 @@ function formatObservation(
  * once it has lapsed. Looking (a screenshot or snapshot) is how the bot catches up after a person
  * used the screen.
  */
-async function screenBlocked(ctx: RunContext, look = false): Promise<string | undefined> {
+async function screenBlocked(
+  ctx: RunContext,
+  look = false,
+  seen?: SharedScreenSeen,
+): Promise<string | undefined> {
   if (ctx.computer.heldForTakeover) return DESKTOP_HELD_FOR_TAKEOVER_MESSAGE;
   if (await getActiveTeachingSession(ctx.deps.prisma, ctx.run.spaceId, ctx.run.botId)) {
     return "Teaching is in progress. Stop teaching before using the computer.";
@@ -168,26 +174,109 @@ async function screenBlocked(ctx: RunContext, look = false): Promise<string | un
     turn: ctx.state.screen.turn,
     look,
     readControl: async () => {
-      const computer = await ctx.deps.prisma.computer.findUnique({
-        where: { id: ctx.computer.stored.id },
-        select: {
-          controlHolder: true,
-          controlLeaseId: true,
-          controlBotId: true,
-          controlFence: true,
-        },
-      });
+      const computer = await readScreenControlRow(ctx);
       if (!computer) return null;
-      return {
-        held:
-          computer.controlHolder === "user" &&
-          Boolean(computer.controlLeaseId) &&
-          computer.controlBotId === ctx.bot.id,
-        fence: computer.controlFence,
-      };
+      if (seen) {
+        seen.shared = sharedScreenOf(computer, ctx.bot.id);
+        seen.fence = computer.controlFence;
+      }
+      return screenControlOf(computer, ctx.bot.id);
     },
     sleep: (ms) => sleep(ms, undefined, { signal }),
+    // The chat's status line says why the bot paused; the panel itself shows nothing.
+    onYield: () =>
+      ctx.deps.events
+        .append({
+          spaceId: ctx.run.spaceId,
+          threadId: ctx.thread.id,
+          botId: ctx.bot.id,
+          type: "thread.progress",
+          runId: ctx.runId,
+          payload: { text: `${ctx.bot.name} is waiting for you`, activity: true },
+        })
+        .then(
+          () => undefined,
+          () => undefined,
+        ),
   });
+}
+
+/** What the call's start saw of a shared screen (side panel lab). */
+interface SharedScreenSeen {
+  shared?: boolean;
+  fence?: number;
+}
+
+function readScreenControlRow(ctx: RunContext) {
+  return ctx.deps.prisma.computer.findUnique({
+    where: { id: ctx.computer.stored.id },
+    select: {
+      controlHolder: true,
+      controlLeaseId: true,
+      controlBotId: true,
+      controlFence: true,
+      controlMode: true,
+      controlActiveUntil: true,
+    },
+  });
+}
+
+/** Whether this bot's screen is open in a person's side panel, used or not. */
+export function sharedScreenOf(
+  computer: Parameters<typeof screenControlOf>[0],
+  botId: string,
+): boolean {
+  return (
+    computer.controlHolder === "user" &&
+    Boolean(computer.controlLeaseId) &&
+    computer.controlBotId === botId &&
+    computer.controlMode === "shared"
+  );
+}
+
+/**
+ * Between the actions of one call on a shared screen: whether the person has used the screen, or
+ * taken it outright, since the call started. One row read, no wait. A screen no longer there or
+ * no longer this bot's counts as arrived, so nothing more runs on it.
+ */
+async function personArrivedSince(ctx: RunContext, fence: number | undefined): Promise<boolean> {
+  const computer = await readScreenControlRow(ctx);
+  if (!computer) return true;
+  const control = screenControlOf(computer, ctx.bot.id);
+  const arrived = control.held || (fence !== undefined && control.fence !== fence);
+  if (arrived) ctx.state.screen.turn.mustLook = true;
+  return arrived;
+}
+
+/**
+ * Whether a person holds this bot's screen. Exclusive control (Take control, a bot's request for
+ * help) holds it until handed back. Shared control (side panel lab) holds it only while the person
+ * used the screen within the last few seconds, by the server's clock alone, so a closed tab or a
+ * dropped connection never leaves the bot waiting.
+ */
+export function screenControlOf(
+  computer: {
+    controlHolder: string;
+    controlLeaseId: string | null;
+    controlBotId: string | null;
+    controlFence: number;
+    controlMode?: string | null;
+    controlActiveUntil?: Date | null;
+  },
+  botId: string,
+  now = new Date(),
+): ScreenControl {
+  const holds =
+    computer.controlHolder === "user" &&
+    Boolean(computer.controlLeaseId) &&
+    computer.controlBotId === botId;
+  if (!holds || computer.controlMode !== "shared") {
+    return { held: holds, fence: computer.controlFence };
+  }
+  const active = Boolean(
+    computer.controlActiveUntil && computer.controlActiveUntil.getTime() > now.getTime(),
+  );
+  return { held: active, fence: computer.controlFence, ...(active ? { yielding: true } : {}) };
 }
 
 /**
@@ -229,7 +318,8 @@ function releaseUnpressedPayment(ctx: RunContext, call: ToolCall): Promise<void>
 export async function pageBrowserTool(ctx: RunContext, call: ToolCall) {
   const { deps, run, bot, context } = ctx;
   const { name, args } = call;
-  const blocked = await screenBlocked(ctx, name === "browser_snapshot");
+  const sharedSeen: SharedScreenSeen = {};
+  const blocked = await screenBlocked(ctx, name === "browser_snapshot", sharedSeen);
   if (blocked) return call.finish({ error: blocked });
   if (name !== "browser_snapshot") ctx.computer.checkpoint.markDirty();
   // Pages can echo a filled login (e.g. a username field), so scrub every page result.
@@ -265,7 +355,18 @@ export async function pageBrowserTool(ctx: RunContext, call: ToolCall) {
     describe: () => raw.describe(),
     navigate: async (...args) => seen(await raw.navigate(...args)),
     snapshot: async (...args) => seen(await raw.snapshot(...args)),
-    act: async (...args) => seen(await raw.act(...args)),
+    // On a shared screen a multi-action call stops before the next action once the person is back.
+    act: async (computer, request, adapterContext) =>
+      seen(
+        sharedSeen.shared && request.actions.length > 1
+          ? await actBrowserStepwise({
+              request,
+              act: (one) => raw.act(computer, one, adapterContext),
+              personArrived: () => personArrivedSince(ctx, sharedSeen.fence),
+              signal: context.signal,
+            })
+          : await raw.act(computer, request, adapterContext),
+      ),
     ...(raw.purchaseCheck && { purchaseCheck: (...args) => raw.purchaseCheck!(...args) }),
   };
   return computerScreenToolResult(async () => {
@@ -500,7 +601,8 @@ export const computerTools: ToolHandlers = {
   async computer_act(ctx, call) {
     const { deps, context } = ctx;
     const { name, args } = call;
-    const blocked = await screenBlocked(ctx);
+    const sharedSeen: SharedScreenSeen = {};
+    const blocked = await screenBlocked(ctx, false, sharedSeen);
     if (blocked) return { error: blocked };
     const actions = parseComputerActions(args.actions);
     const visualActionKey = computerVisualActionKey(actions);
@@ -513,15 +615,26 @@ export const computerTools: ToolHandlers = {
       // Counted just before the press; a desktop press is never known not to have happened.
       const refused = await countPayment(ctx, call);
       if (refused) return { error: refused };
-      const result = await deps.sandbox.act(
-        computer,
-        {
-          actions,
-          observe: args.observe !== false,
-          settleMs: settleMsArg(args.settle_ms),
-        },
-        context,
-      );
+      const observe = args.observe !== false;
+      const settleMs = settleMsArg(args.settle_ms);
+      // On a shared screen the batch stops before the next action once the person is back.
+      const result =
+        sharedSeen.shared && actions.length > 1
+          ? await runComputerActionsStepwise({
+              actions,
+              run: (chunk, last) =>
+                deps.sandbox.act(
+                  computer,
+                  last ? { actions: chunk, observe, settleMs } : { actions: chunk, observe: false },
+                  context,
+                ),
+              personArrived: () => personArrivedSince(ctx, sharedSeen.fence),
+              signal: context.signal,
+            })
+          : await deps.sandbox.act(computer, { actions, observe, settleMs }, context);
+      if ("stopped" in result && result.stopped) {
+        return { error: result.stopped, completed: result.completed };
+      }
       return result.observation
         ? formatObservation(
             ctx,

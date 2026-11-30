@@ -44,6 +44,7 @@ export class OpenAIMediaGenerationProvider implements MediaGenerationProvider {
   readonly id = "openai";
   readonly capabilities;
   readonly prices;
+  readonly pricesListed;
   private readonly endpoint: string;
   private readonly editsEndpoint: string;
   constructor(
@@ -68,6 +69,7 @@ export class OpenAIMediaGenerationProvider implements MediaGenerationProvider {
       imageMicros: MODELS.get(options.imageModel)?.imageMicros ?? UNKNOWN_MODEL_PRICES.imageMicros,
       videoMicros: 0,
     };
+    this.pricesListed = { image: MODELS.has(options.imageModel), video: false };
   }
   generateImage(input: MediaGenerationInput, context: AdapterContext): Promise<GeneratedMedia> {
     const costMicros = (usage: { input_tokens?: number; output_tokens?: number }) => {

@@ -4,11 +4,14 @@ import { Id } from "../ids.js";
 import { botId } from "../rpc/inputs.js";
 import {
   CloudComputersSchema,
+  ComputerBrowserStateSchema,
+  ComputerControlModeSchema,
   ComputerHomeVersionSchema,
   ComputerProviderSettingsSchema,
   ComputerProviderUpdateSchema,
   ComputerReleaseReasonSchema,
   ComputerScreenSchema,
+  ComputerSignInCompleteSchema,
   ComputerSizeSchema,
   ComputerStatusSchema,
   ComputerUpdateSchema,
@@ -24,6 +27,13 @@ export const computersRpc = {
     account: {
       get: oc.output(ComputerProviderSettingsSchema),
       update: oc.input(ComputerProviderUpdateSchema).output(ComputerProviderSettingsSchema),
+      /** Connects a provider by signing in to it; `begin` answers where to send the browser. */
+      signIn: {
+        begin: oc
+          .input(z.object({ provider: z.string().trim().min(1).max(64) }))
+          .output(z.object({ url: z.string() })),
+        complete: oc.input(ComputerSignInCompleteSchema).output(ComputerProviderSettingsSchema),
+      },
     },
   },
   /** Null where sizes cannot be chosen: no plan prices them or the provider has one size. */
@@ -53,7 +63,24 @@ export const computersRpc = {
     restoreHomeVersion: oc
       .input(z.object({ botId: Id, versionId: Id }))
       .output(z.object({ ok: z.literal(true) })),
-    takeover: oc.input(botId).output(z.object({ leaseId: Id, expiresAt: z.string() })),
+    takeover: oc
+      .input(
+        botId.extend({
+          /**
+           * Side panel lab: "shared" lets the person drive the screen beside the bot, which only
+           * waits while they are actively using it. A person's exclusive control is never
+           * downgraded by it.
+           */
+          mode: ComputerControlModeSchema.optional(),
+        }),
+      )
+      .output(
+        z.object({
+          leaseId: Id,
+          expiresAt: z.string(),
+          mode: ComputerControlModeSchema.optional(),
+        }),
+      ),
     release: oc
       .input(
         z.object({
@@ -114,5 +141,12 @@ export const computersRpc = {
       )
       .output(z.object({ image: z.string().nullable() })),
     heartbeat: oc.input(botId).output(z.object({ ok: z.literal(true) })),
+    /**
+     * Side panel lab: the person who holds the screen just used it. The bot's next screen action
+     * waits until they have been idle for a few seconds; the server alone ends that window.
+     */
+    activity: oc.input(botId).output(z.object({ ok: z.literal(true), activeUntil: z.string() })),
+    /** Side panel lab: the tabs of the bot's browser and where its window sits, read-only. */
+    browserState: oc.input(botId).output(ComputerBrowserStateSchema),
   },
 };

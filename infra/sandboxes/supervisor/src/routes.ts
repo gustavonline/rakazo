@@ -32,6 +32,7 @@ import {
   computerNetworkOwnerFor,
   containerCreateOptions,
   containerNameFor,
+  containerNetworkName,
   controlPortPublicationMatches,
   homeVolumeMatches,
   hostComputerUser,
@@ -86,6 +87,7 @@ import {
   computerScreenBoots,
   computerScreens,
   ensureManagedScreen,
+  existingManagedScreen,
   managedScreen,
   setInteractiveScreen,
   withComputerScreenLock,
@@ -257,7 +259,7 @@ app.post("/computers", async (c) => {
           // deleted mid-recreate leaves HostConfig.NetworkMode set while
           // NetworkSettings is empty, and resuming that yields no connectivity.
           (!networkMode ||
-            (info.HostConfig.NetworkMode === networkMode &&
+            (containerNetworkName(info) === networkMode &&
               (reconnect || Boolean(info.NetworkSettings?.Networks?.[networkMode])))) &&
           restrictedBridgeOk &&
           info.Config.User === computerUser &&
@@ -530,6 +532,9 @@ app.post("/computers/:id/exec", async (c) => {
 // The bot's folder in the computer's home that files its page downloads, and PDFs its tabs show, are saved to.
 const downloadFolder = z.string().min(1).max(1024).optional();
 
+/** Side panel lab: what the tabs read answers when no screen or browser is up to read. */
+const NO_PAGE_BROWSER_TABS = { available: false, tabs: [], window: null, screen: null };
+
 app.post("/computers/:id/browser", async (c) => {
   const headers = identityHeaders(c);
   // Read eagerly so the Node HTTP adapter observes disconnects during screen setup too.
@@ -555,6 +560,8 @@ app.post("/computers/:id/browser", async (c) => {
         query: z.string().max(200).optional(),
         downloads: downloadFolder,
       }),
+      // Side panel lab: the tabs and window, read-only; the helper never starts the browser for it.
+      z.object({ command: z.literal("tabs") }),
       z.object({
         command: z.literal("purchase_check"),
         // Only clicks are looked at; `desktop` asks about a click or key on the screen instead.
@@ -655,7 +662,10 @@ app.post("/computers/:id/browser", async (c) => {
       true,
       reuseRecent,
     );
-  const runHelper = ({ container, layout }: Awaited<ReturnType<typeof screen>>) =>
+  const runHelper = ({
+    container,
+    layout,
+  }: Pick<Awaited<ReturnType<typeof screen>>, "container" | "layout">) =>
     runContainerCommand(
       container,
       // Arguments go over stdin: origin-bound fills carry saved logins and cards, and argv is
@@ -685,6 +695,21 @@ app.post("/computers/:id/browser", async (c) => {
       },
     );
   try {
+    // Side panel lab: the tabs are read from a screen that is already up, never one set up for it.
+    if (body.command === "tabs") {
+      const existing = await existingManagedScreen(
+        c.req.param("id"),
+        headers.botId,
+        headers.spaceId,
+        headers.screenId,
+      );
+      if (!existing) return c.json({ ok: true, ...NO_PAGE_BROWSER_TABS });
+      const result = await runHelper(existing);
+      if (result.code !== 0 || Buffer.byteLength(result.stdout) > 512 * 1024) {
+        return c.json({ ok: true, ...NO_PAGE_BROWSER_TABS });
+      }
+      return c.json(JSON.parse(result.stdout));
+    }
     const reusable = await screen(true);
     let result = await runHelper(reusable);
     // A reused screen skipped setup, so a browser that has since exited gets it before one retry. A

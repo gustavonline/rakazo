@@ -61,8 +61,40 @@ export const ComputerStatusSchema = z.object({
   controlledByOther: z.boolean().optional(),
   /** The viewer's own control lease, set only for the person holding it; closing hands it back. */
   controlLeaseId: Id.optional(),
+  /** How the viewer holds control: "shared" (side panel lab) lets the bot work between their input. */
+  controlMode: z.enum(["exclusive", "shared"]).optional(),
 });
 export type ComputerStatus = z.infer<typeof ComputerStatusSchema>;
+
+/**
+ * Side panel lab. "exclusive" is classic Take control: the bot waits until it is handed back.
+ * "shared" lets the person and the bot both use the screen; the bot waits only while the person
+ * used it in the last few seconds. Exclusive always wins over shared.
+ */
+export const ComputerControlModeSchema = z.enum(["exclusive", "shared"]);
+export type ComputerControlMode = z.infer<typeof ComputerControlModeSchema>;
+
+/** One tab of the bot's browser, as its debugging list names it. */
+export const ComputerBrowserTabSchema = z.object({
+  id: z.string().max(200),
+  title: z.string().max(500),
+  url: z.string().max(4096),
+});
+
+/** Side panel lab: what the bot's browser shows, read without touching it. */
+export const ComputerBrowserStateSchema = z.object({
+  /** False when no browser runs or the computer cannot be read; the panel then shows the desktop. */
+  available: z.boolean(),
+  /** Front tab first, in the order the browser last brought them forward. */
+  tabs: z.array(ComputerBrowserTabSchema).max(50),
+  /** The browser window on the screen in screen pixels, when it is the active window. */
+  window: z
+    .object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })
+    .nullable(),
+  /** The whole screen in pixels, so the panel can crop to the window. */
+  screen: z.object({ width: z.number(), height: z.number() }).nullable(),
+});
+export type ComputerBrowserState = z.infer<typeof ComputerBrowserStateSchema>;
 
 /** A computer screen to load, and how its URL signs the viewer in. */
 export const ComputerScreenSchema = z.object({
@@ -85,7 +117,8 @@ export const ComputerProviderDescriptorSchema = z.object({
   id: z.string(),
   displayName: z.string(),
   fields: z.array(ComputerProviderFieldSchema),
-  capabilities: z.object({ perAccount: z.boolean() }),
+  /** `signIn`: an account connects it by signing in to the provider instead of entering keys. */
+  capabilities: z.object({ perAccount: z.boolean(), signIn: z.boolean() }),
 });
 export type ComputerProviderDescriptor = z.infer<typeof ComputerProviderDescriptorSchema>;
 export const ComputerProviderSettingsSchema = z.object({
@@ -94,6 +127,8 @@ export const ComputerProviderSettingsSchema = z.object({
   providers: z.array(ComputerProviderDescriptorSchema),
   values: z.record(z.string(), z.string()),
   savedSecrets: z.record(z.string(), z.boolean()),
+  /** How the saved connection was made by signing in; `expired` once the provider ended it. */
+  signedIn: z.enum(["active", "expired"]).nullable(),
 });
 export type ComputerProviderSettings = z.infer<typeof ComputerProviderSettingsSchema>;
 export const ComputerProviderUpdateSchema = z.object({
@@ -101,6 +136,12 @@ export const ComputerProviderUpdateSchema = z.object({
   values: z.record(z.string().max(64), z.string().trim().max(4096)).default({}),
 });
 export type ComputerProviderUpdate = z.infer<typeof ComputerProviderUpdateSchema>;
+/** The web page a computer provider sends a sign-in back to: its registered redirect URI. */
+export const COMPUTER_SIGN_IN_CALLBACK_PATH = "/computers/sign-in/callback";
+export const ComputerSignInCompleteSchema = z.object({
+  state: z.string().min(1).max(1024),
+  code: z.string().min(1).max(4096),
+});
 
 /**
  * The Space's cloud computers whose size can be chosen. `available` is what the plan allows;

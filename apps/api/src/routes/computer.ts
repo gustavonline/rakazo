@@ -35,6 +35,7 @@ import {
   attachmentSizeLabel,
   ComputerCommandSchema,
   foldComputerCommands,
+  hasLab,
 } from "@rakazo/contracts";
 import { ACTIVE_RUN_STATUSES, ClientError, computerUsingRuns, scrollDirection } from "@rakazo/core";
 import { addScreenProxyCapability } from "@rakazo/core/node/screen-capability";
@@ -47,6 +48,7 @@ import {
   recordComputerRunEnd,
 } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
+import { readComputerBrowserState } from "../computers/computer-browser-state.js";
 import {
   acquireBootLease,
   answerComputerRequest,
@@ -59,8 +61,9 @@ import {
   keepComputerAwake,
   releaseComputerControl,
   renewComputerControl,
+  reportComputerActivity,
   runComputerReplace,
-  takeComputerControl,
+  takeRequestedComputerControl,
   waitingTakeoverRun,
   withViewOnly,
 } from "../computers/computer-control.js";
@@ -91,6 +94,13 @@ function callerWorkspacePath(resolve: () => string): string {
     if (error instanceof WorkspacePathError) throw new ClientError("BAD_REQUEST", error.message);
     throw error;
   }
+}
+
+/** Whether this person has the side panel lab, from the deployment or their own Labs. */
+async function sidePanelLabOn(deps: RouterContext["deps"], userId: string): Promise<boolean> {
+  if (deps.env?.deploymentLabs?.includes("side-panel")) return true;
+  const user = await deps.prisma.user.findUnique({ where: { id: userId }, select: { labs: true } });
+  return hasLab(user?.labs, "side-panel");
 }
 
 /** The server's file limit, lowered to what the computer's own transport can carry. */
@@ -150,6 +160,7 @@ export function computerRoutes(ctx: RouterContext) {
           throw error;
         } finally {
           await releaseComputerExecutionLease(deps.prisma, lease);
+          await deps.events.publishSpaceChange?.(context.actor.spaceId, "computerUpdates");
         }
         return computerStatus(deps, context.actor, input.botId);
       }),
@@ -390,8 +401,19 @@ export function computerRoutes(ctx: RouterContext) {
         return { ok: true as const };
       }),
       takeover: authed.computer.takeover.handler(async ({ context, input }) =>
-        takeComputerControl(deps, context.actor, input.botId),
+        takeRequestedComputerControl(deps, context.actor, input.botId, input.mode, () =>
+          sidePanelLabOn(deps, context.actor.userId),
+        ),
       ),
+      activity: authed.computer.activity.handler(async ({ context, input }) => {
+        if (!(await sidePanelLabOn(deps, context.actor.userId))) throw new ORPCError("NOT_FOUND");
+        const { activeUntil } = await reportComputerActivity(deps, context.actor, input.botId);
+        return { ok: true as const, activeUntil: activeUntil.toISOString() };
+      }),
+      browserState: authed.computer.browserState.handler(async ({ context, input }) => {
+        if (!(await sidePanelLabOn(deps, context.actor.userId))) throw new ORPCError("NOT_FOUND");
+        return readComputerBrowserState(deps, context.actor, input.botId);
+      }),
       release: authed.computer.release.handler(async ({ context, input }) => {
         // Handing back also ends a teaching recording made under this control, saved as a draft.
         const handBack = async () => {
@@ -437,6 +459,11 @@ export function computerRoutes(ctx: RouterContext) {
           throw new ORPCError("FORBIDDEN");
         }
         if (!computer.providerRef) return { ok: true as const };
+        // Side panel lab: input on a shared screen, from any client, makes the bot wait and look
+        // again, exactly like the panel's own activity reports. Exclusive control is unchanged.
+        if (computer.controlMode === "shared") {
+          await reportComputerActivity(deps, context.actor, input.botId);
+        }
         const sensitive = input.payload.sensitive === true;
         const skillId =
           typeof input.payload.skillId === "string" && input.payload.skillId

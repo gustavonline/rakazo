@@ -552,3 +552,144 @@ describe("noVNC frame state report", () => {
     expect(p.posted).toEqual([{ rakazoScreen: "loading" }]);
   });
 });
+
+describe("noVNC side panel bridge", () => {
+  const APP = "https://app.example";
+  function page(viewOnly: boolean) {
+    const listeners = new Map<string, Array<(event: unknown) => void>>();
+    const posted: unknown[] = [];
+    const targets: string[] = [];
+    const dispatched: Array<{ type: string; key: string; altKey?: boolean }> = [];
+    const canvas = {
+      width: 1280,
+      height: 800,
+      focus() {},
+      dispatchEvent: (event: { type: string; key: string; altKey?: boolean }) => {
+        dispatched.push(event);
+        return true;
+      },
+    };
+    const parent = {
+      postMessage: (message: unknown, target: string) => {
+        posted.push(message);
+        targets.push(target);
+      },
+    };
+    const window = {
+      parent,
+      location: { href: `${APP}/novnc/vnc.html?path=x` },
+      addEventListener: (type: string, listener: (event: unknown) => void) => {
+        listeners.set(type, [...(listeners.get(type) ?? []), listener]);
+      },
+      KeyboardEvent: class {
+        constructor(
+          public type: string,
+          init: Record<string, unknown>,
+        ) {
+          Object.assign(this, init);
+        }
+      },
+    };
+    const document = {
+      documentElement: { classList: { contains: () => false }, getAttribute: () => null },
+      readyState: "complete",
+      getElementById: () => null,
+      querySelector: () => canvas,
+      addEventListener() {},
+      createElement: () => ({
+        getContext: () => ({ drawImage() {} }),
+        toDataURL: () => "data:image/jpeg;base64,AA==",
+      }),
+    };
+    const shimmed = injectNovncStorageShim("<html><head></head></html>", { viewOnly });
+    const script = shimmed.slice(
+      shimmed.indexOf("<script>") + "<script>".length,
+      shimmed.lastIndexOf("</script>"),
+    );
+    class FakeObserver {
+      observe() {}
+    }
+    new Function("window", "document", "MutationObserver", script)(window, document, FakeObserver);
+    const fire = (type: string, event: Record<string, unknown> = {}) => {
+      for (const listener of listeners.get(type) ?? []) listener({ type, ...event });
+    };
+    const fromApp = (data: unknown, origin = APP) =>
+      fire("message", { source: parent, origin, data });
+    const hello = () => fromApp({ rakazoScreenPanelHello: true });
+    return { posted, targets, dispatched, fire, fromApp, hello, parent, listeners };
+  }
+
+  it("stays off until the side panel says hello: without the lab nothing new is posted", () => {
+    const screen = page(false);
+    const before = screen.posted.length;
+    expect(screen.listeners.has("pointerdown")).toBe(false);
+    screen.fire("keydown", { key: "s" });
+    screen.fromApp({ rakazoScreenKeys: [{ key: "a", code: "KeyA" }] });
+    screen.fromApp({ rakazoScreenCapture: { id: "c1", x: 0, y: 0, width: 1, height: 1 } });
+    expect(screen.posted.slice(before)).toEqual([]);
+    expect(screen.dispatched).toEqual([]);
+  });
+
+  it("hears only the app's own origin, and answers only it", () => {
+    const screen = page(false);
+    screen.fromApp({ rakazoScreenPanelHello: true }, "https://evil.example");
+    screen.fromApp({ rakazoScreenPanelHello: true }, "null");
+    expect(screen.posted).not.toContainEqual({ rakazoScreenPanel: true });
+    expect(screen.listeners.has("pointerdown")).toBe(false);
+    screen.hello();
+    expect(screen.posted).toContainEqual({ rakazoScreenPanel: true });
+    expect(screen.targets.at(-1)).toBe(APP);
+    // After hello, another origin still cannot press keys.
+    screen.fromApp({ rakazoScreenKeys: [{ key: "a", code: "KeyA" }] }, "https://evil.example");
+    expect(screen.dispatched).toEqual([]);
+  });
+
+  it("says when the person used a driving screen, never what they typed", () => {
+    const screen = page(false);
+    screen.hello();
+    screen.fire("keydown", { key: "s" });
+    expect(screen.posted).toContainEqual({ rakazoScreenInput: true });
+    expect(screen.targets.at(-1)).toBe(APP);
+    expect(JSON.stringify(screen.posted)).not.toContain('"s"');
+    // A plain hover is not use.
+    const hover = page(false);
+    hover.hello();
+    hover.fire("pointermove", { buttons: 0 });
+    expect(hover.posted).not.toContainEqual({ rakazoScreenInput: true });
+  });
+
+  it("presses the panel's keys on the screen, only for the app's own frame", () => {
+    const screen = page(false);
+    screen.hello();
+    screen.fire("message", {
+      source: {},
+      origin: APP,
+      data: { rakazoScreenKeys: [{ key: "ArrowLeft", code: "ArrowLeft", alt: true }] },
+    });
+    expect(screen.dispatched).toEqual([]);
+    screen.fromApp({ rakazoScreenKeys: [{ key: "ArrowLeft", code: "ArrowLeft", alt: true }] });
+    expect(screen.dispatched.map((event) => [event.type, event.key, event.altKey])).toEqual([
+      ["keydown", "Alt", true],
+      ["keydown", "ArrowLeft", true],
+      ["keyup", "ArrowLeft", true],
+      ["keyup", "Alt", true],
+    ]);
+  });
+
+  it("crops a still for a comment and answers the request it was asked by", () => {
+    const screen = page(false);
+    screen.hello();
+    screen.fromApp({ rakazoScreenCapture: { id: "c1", x: 0.1, y: 0.1, width: 0.5, height: 0.5 } });
+    expect(screen.posted).toContainEqual({
+      rakazoScreenCaptured: { id: "c1", image: "data:image/jpeg;base64,AA==" },
+    });
+    expect(screen.targets.at(-1)).toBe(APP);
+  });
+
+  it("does none of this on a watch-only screen", () => {
+    const screen = page(true);
+    screen.hello();
+    expect(screen.posted).not.toContainEqual({ rakazoScreenPanel: true });
+    expect(screen.listeners.has("pointerdown")).toBe(false);
+  });
+});
