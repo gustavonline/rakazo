@@ -1373,6 +1373,7 @@ export async function updateOwnBotFromTool(
       color: true,
       notifyOnFinish: true,
       dailyCheckIns: true,
+      turnAcknowledgement: true,
     },
   });
   try {
@@ -1399,5 +1400,6 @@ export async function updateOwnBotFromTool(
     avatar: updated.color.startsWith("data:image/") ? "image" : updated.color,
     notifyOnFinish: updated.notifyOnFinish,
     dailyCheckIns: updated.dailyCheckIns,
+    turnAcknowledgement: updated.turnAcknowledgement,
   };
 }

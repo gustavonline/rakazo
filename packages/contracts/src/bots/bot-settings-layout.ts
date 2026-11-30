@@ -10,6 +10,7 @@ export const BOT_SETTINGS_SECTIONS = {
     "readAloud",
     "voice",
     "dailyCheckIns",
+    "turnAcknowledgement",
     "crossSpaceCommunication",
     "fleetManagement",
     "replyMode",

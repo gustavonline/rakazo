@@ -14,6 +14,7 @@ export type UpdateBotPatch = {
   color?: string;
   notifyOnFinish?: boolean;
   dailyCheckIns?: boolean;
+  turnAcknowledgement?: boolean;
 };
 
 function hasUpdateBotAvatarArgs(args: Record<string, unknown>): boolean {
@@ -32,6 +33,11 @@ export function parseUpdateBotPatch(
     if (typeof args.dailyCheckIns !== "boolean")
       return { error: "dailyCheckIns must be true or false." };
     patch.dailyCheckIns = args.dailyCheckIns;
+  }
+  if (args.turnAcknowledgement !== undefined) {
+    if (typeof args.turnAcknowledgement !== "boolean")
+      return { error: "turnAcknowledgement must be true or false." };
+    patch.turnAcknowledgement = args.turnAcknowledgement;
   }
   const notifyRaw = args.notifyOnFinish !== undefined ? args.notifyOnFinish : args.notify_on_finish;
   if (notifyRaw !== undefined) {
@@ -160,6 +166,7 @@ export type OwnBotCurrentValues = {
   color: string;
   notifyOnFinish: boolean;
   dailyCheckIns: boolean;
+  turnAcknowledgement?: boolean;
   thinkingLevel: string | null;
   autoSpeak: boolean;
   voiceId: string | null;
@@ -191,6 +198,7 @@ export function dropUnchangedOwnBotArgs(
     notifyOnFinish: [current.notifyOnFinish],
     notify_on_finish: [current.notifyOnFinish],
     dailyCheckIns: [current.dailyCheckIns],
+    turnAcknowledgement: [current.turnAcknowledgement ?? false],
     model: currentModelNames.map((name) => name.toLowerCase()),
     thinkingLevel: current.thinkingLevel
       ? [current.thinkingLevel]

@@ -42,7 +42,15 @@ import {
   VOICE_CALL_INSTRUCTION,
   voiceCallInstruction,
 } from "../assembly/run-instructions.prompt.js";
-import { REACTION_SILENT_REPLY_GUIDANCE } from "../assembly/run-replies.prompt.js";
+import {
+  longWorkProgressGuidance,
+  messagesModeReplyGuidance,
+  REACTION_SILENT_REPLY_GUIDANCE,
+  ROUTINE_SILENT_REPLY_GUIDANCE,
+  runReplyGuidance,
+  TURN_ACKNOWLEDGEMENT_GUIDANCE,
+  turnAcknowledgementMessagesGuidance,
+} from "../assembly/run-replies.prompt.js";
 import { createRunWorkspaceCheckpoint } from "../lifecycle/run-lifecycle.js";
 import { runNotificationsEnabled } from "../lifecycle/run-notifications.js";
 import {
@@ -1426,6 +1434,15 @@ describe("parseUpdateBotPatch", () => {
     });
   });
 
+  it("sets the opening status line and validates the boolean", () => {
+    expect(parseUpdateBotPatch({ turnAcknowledgement: true })).toEqual({
+      patch: { turnAcknowledgement: true },
+    });
+    expect(parseUpdateBotPatch({ turnAcknowledgement: "yes" })).toEqual({
+      error: "turnAcknowledgement must be true or false.",
+    });
+  });
+
   it("accepts notifyOnFinish on its own", () => {
     expect(parseUpdateBotPatch({ notifyOnFinish: false })).toEqual({
       patch: { notifyOnFinish: false },
@@ -1513,7 +1530,7 @@ describe("userTurnInstructions", () => {
     "A bot and a subagent are different. Never use both for the same request.",
     "create_space proposes a new privacy boundary inside the current organization. Use it when the user asks to create a space or separate data between teams or projects. Never claim the space exists before the tool succeeds.",
     "spawn_bot creates a lasting regular bot (own chat, computer, memory) that appears in the user's bot list. If the user asked to create a bot, call spawn_bot once and stop. Do not run_subagent to demo it.",
-    'update_bot reads and changes your own settings: name (chat header and list label), description (the one-line public summary teammates see), private instructions (how you do your job), avatar, notifyOnFinish, dailyCheckIns (switch it off when the user asks you to stop checking in), model, thinkingLevel (how hard you reason; a standing request to think harder, or to answer faster, is a request to change it), readAloud, voice, replyMode, team chat listening and rules, memoryScope, and disableTools to turn built-in tools off. With bot_id it changes the name, description, color, notifications and those settings of another bot in this space, plus its computer; set_child_instructions and set_child_bot_model change its instructions and model. Call it with no fields to read them, for example when asked which model you run. Change a setting only when the user asks for that change; a standing rule for how you work ("from now on", "always") is a request to add it to your instructions, not just to follow it now. When you have no instructions yet and your job becomes clear, set your name, description and instructions yourself. Never claim a change without the tool. Pass color for a hex or encoded shape, artifact_id for an image in this space, or use_attached_image when they attached a picture on this message.',
+    'update_bot reads and changes your own settings: name (chat header and list label), description (the one-line public summary teammates see), private instructions (how you do your job), avatar, notifyOnFinish, dailyCheckIns (switch it off when the user asks you to stop checking in), turnAcknowledgement (an opening line on what you understood before working on turns the user starts; switch it on only when the user asks), model, thinkingLevel (how hard you reason; a standing request to think harder, or to answer faster, is a request to change it), readAloud, voice, replyMode, team chat listening and rules, memoryScope, and disableTools to turn built-in tools off. With bot_id it changes the name, description, color, notifications and those settings of another bot in this space, plus its computer; set_child_instructions and set_child_bot_model change its instructions and model. Call it with no fields to read them, for example when asked which model you run. Change a setting only when the user asks for that change; a standing rule for how you work ("from now on", "always") is a request to add it to your instructions, not just to follow it now. When you have no instructions yet and your job becomes clear, set your name, description and instructions yourself. Never claim a change without the tool. Pass color for a hex or encoded shape, artifact_id for an image in this space, or use_attached_image when they attached a picture on this message.',
     "run_subagent delegates work independently and returns immediately. Use it for work another agent can complete. Its result comes back later; end your turn when nothing else needs doing, and remain available for new user messages. Wait for the needed results before giving a final answer, combine related results, and honor newer instructions or cancellation. Subagents can act under the applicable permissions and request approval in this chat.",
   ];
   const archiveBot =
@@ -4917,4 +4934,68 @@ describe("cross-chat history grant", () => {
       ).toBe(false);
     },
   );
+});
+
+describe("opening status line", () => {
+  const on = { turnAcknowledgement: true, ownerStartedRun: true };
+
+  it("leaves every reply rule as it is while the setting is off", () => {
+    for (const trigger of ["user", "messaging", "follow_up"]) {
+      expect(runReplyGuidance(trigger)).toBe(longWorkProgressGuidance());
+      expect(
+        runReplyGuidance(trigger, "chat", { turnAcknowledgement: false, ownerStartedRun: true }),
+      ).toBe(longWorkProgressGuidance());
+      expect(
+        runReplyGuidance(trigger, "messages", {
+          turnAcknowledgement: false,
+          ownerStartedRun: true,
+        }),
+      ).toBe(messagesModeReplyGuidance());
+    }
+    expect(longWorkProgressGuidance()).toContain("never to announce that you are starting");
+  });
+
+  it("asks for one opening line on turns the user started", () => {
+    for (const trigger of ["user", "messaging", "follow_up"]) {
+      expect(runReplyGuidance(trigger, "chat", on)).toBe(TURN_ACKNOWLEDGEMENT_GUIDANCE);
+      expect(runReplyGuidance(trigger, "messages", on)).toBe(turnAcknowledgementMessagesGuidance());
+    }
+    expect(TURN_ACKNOWLEDGEMENT_GUIDANCE).toContain(
+      "If you use a tool, first write one plain line: what you understood and check first, not which tool.",
+    );
+    expect(TURN_ACKNOWLEDGEMENT_GUIDANCE).toContain(
+      "when they ask for no status line or progress updates, write none",
+    );
+    expect(TURN_ACKNOWLEDGEMENT_GUIDANCE).not.toContain("never to announce");
+    expect(turnAcknowledgementMessagesGuidance()).toContain("first call message_user");
+  });
+
+  it("keeps routines, webhooks, bot messages and other people's turns as they are", () => {
+    expect(runReplyGuidance("routine", "chat", on)).toBe(ROUTINE_SILENT_REPLY_GUIDANCE);
+    expect(runReplyGuidance("webhook", "chat", on)).toBe(ROUTINE_SILENT_REPLY_GUIDANCE);
+    expect(runReplyGuidance("reaction", "chat", on)).toBe(REACTION_SILENT_REPLY_GUIDANCE);
+    expect(runReplyGuidance("bot_message", "chat", on)).toBe(longWorkProgressGuidance());
+    expect(runReplyGuidance("call_end", "chat", on)).toBe(longWorkProgressGuidance());
+    // A chat-app message from someone else, or a follow-up the bot set itself.
+    for (const trigger of ["messaging", "follow_up", "user"]) {
+      expect(
+        runReplyGuidance(trigger, "chat", { turnAcknowledgement: true, ownerStartedRun: false }),
+      ).toBe(longWorkProgressGuidance());
+    }
+  });
+
+  it("keeps the opening line when message_user is turned off", () => {
+    const text = userTurnInstructions({
+      botInstructions: "Bot instructions",
+      computerInstruction: "",
+      pageBrowserAllowed: true,
+      workspaceInstruction: "",
+      replyGuidance: TURN_ACKNOWLEDGEMENT_GUIDANCE,
+      disabledBuiltinTools: new Set(["message_user"]),
+    })
+      .filter(Boolean)
+      .join("\n");
+    expect(TURN_ACKNOWLEDGEMENT_GUIDANCE).not.toContain("message_user");
+    expect(text).toContain(TURN_ACKNOWLEDGEMENT_GUIDANCE);
+  });
 });

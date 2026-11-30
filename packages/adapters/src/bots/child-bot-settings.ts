@@ -73,6 +73,7 @@ export async function prepareChildBotUpdate(
     "notifyOnFinish",
     "notify_on_finish",
     "dailyCheckIns",
+    "turnAcknowledgement",
   ].some((key) => argumentGiven(args[key]));
   const profile = profileGiven ? parseUpdateBotPatch(args) : { patch: {} };
   if ("error" in profile) return profile;
@@ -156,6 +157,8 @@ export async function prepareChildBotUpdate(
     lines.push(`Notify when done: ${onOff(patch.notifyOnFinish)}`);
   if (patch.dailyCheckIns !== undefined)
     lines.push(`Daily check-ins: ${onOff(patch.dailyCheckIns)}`);
+  if (patch.turnAcknowledgement !== undefined)
+    lines.push(`Opening status line: ${onOff(patch.turnAcknowledgement)}`);
   if (color !== undefined) lines.push(`Avatar: ${color}`);
   if (settings.autoSpeak !== undefined) lines.push(`Read aloud: ${onOff(settings.autoSpeak)}`);
   if (settings.voiceId !== undefined) {
@@ -196,6 +199,9 @@ export async function prepareChildBotUpdate(
       ...(patch.description !== undefined ? { description: patch.description } : {}),
       ...(patch.notifyOnFinish !== undefined ? { notifyOnFinish: patch.notifyOnFinish } : {}),
       ...(patch.dailyCheckIns !== undefined ? { dailyCheckIns: patch.dailyCheckIns } : {}),
+      ...(patch.turnAcknowledgement !== undefined
+        ? { turnAcknowledgement: patch.turnAcknowledgement }
+        : {}),
       ...(color !== undefined ? { color } : {}),
       ...(changesSettings ? { settings } : {}),
     },
@@ -220,6 +226,9 @@ export async function updateChildBot(
   if (ownOnly) return ownOnly;
   const profile = {
     dailyCheckIns: argumentGiven(args.dailyCheckIns) ? args.dailyCheckIns : undefined,
+    turnAcknowledgement: argumentGiven(args.turnAcknowledgement)
+      ? args.turnAcknowledgement
+      : undefined,
     name: argumentGiven(args.name) ? args.name : undefined,
     description: argumentGiven(args.description) ? args.description : undefined,
     notifyOnFinish: argumentGiven(args.notifyOnFinish)

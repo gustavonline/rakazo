@@ -1306,6 +1306,8 @@ model Bot {
   teamChatRules          String  @default("")
   crossSpaceCommunication Boolean @default(true)
   dailyCheckIns Boolean @default(true)
+  /// Opt-in: user-started turns open with one line on what the bot understood and checks first.
+  turnAcknowledgement Boolean @default(false)
   fleetManagement        Boolean @default(true)
   replyMode              String  @default("chat")
   routines          Routine[]

@@ -135,6 +135,12 @@ function BotSettings() {
   const dailyCheckIns = useBotSetting(botId, "dailyCheckIns", bot?.dailyCheckIns ?? true, {
     onFailed: saveFailed,
   });
+  const turnAcknowledgement = useBotSetting(
+    botId,
+    "turnAcknowledgement",
+    bot?.turnAcknowledgement ?? false,
+    { onFailed: saveFailed },
+  );
   const crossSpace = useBotSetting(
     botId,
     "crossSpaceCommunication",
@@ -149,6 +155,7 @@ function BotSettings() {
     nameSetting.pending ||
     notify.pending ||
     dailyCheckIns.pending ||
+    turnAcknowledgement.pending ||
     crossSpace.pending ||
     fleet.pending;
 
@@ -590,6 +597,18 @@ function BotSettings() {
               />
               {computerMaintenanceRows}
               {computerHomeVersionRows}
+            </SettingsGroup>
+            <SettingsGroup>
+              <SettingsSwitch
+                label={t`Opening status line`}
+                value={turnAcknowledgement.value}
+                disabled={saving.pending}
+                onChange={(value) => {
+                  if (!botId) return;
+                  setError(null);
+                  turnAcknowledgement.set(value);
+                }}
+              />
             </SettingsGroup>
             {changed?.readAloud || deviceVoiceEnabled ? (
               <SettingsGroup label={t`Voice`}>

@@ -222,6 +222,22 @@ describe("BotSettings rarely changed settings", () => {
   });
 });
 
+describe("BotSettings opening status line", () => {
+  it("starts off and saves only that setting when switched on", async () => {
+    const onSave = vi.fn<(patch: SavePatch) => Promise<void>>(async () => undefined);
+    await renderSettings(onSave);
+    const toggle = container.querySelector<HTMLButtonElement>('[id$="-turn-acknowledgement"]')!;
+    expect(
+      container.querySelector('label[for$="-turn-acknowledgement"]')?.textContent?.trim(),
+    ).toBe("Opening status line");
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await act(async () => toggle.click());
+    await flush();
+    expect(onSave).toHaveBeenLastCalledWith({ turnAcknowledgement: true });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+  });
+});
+
 describe("BotSettings disabled tools", () => {
   it("omits the disabled-tool list from an unrelated save", async () => {
     const onSave = vi.fn<(patch: SavePatch) => Promise<void>>(async () => undefined);

@@ -24,6 +24,7 @@ export type OwnBotSettingsRow = {
   color: string;
   notifyOnFinish: boolean;
   dailyCheckIns: boolean;
+  turnAcknowledgement?: boolean;
   modelProvider: string | null;
   modelId: string | null;
   thinkingLevel: string | null;
@@ -116,6 +117,7 @@ export async function readOwnBotSettings(
     avatar: bot.color.startsWith("data:image/") ? "image" : bot.color,
     notifyOnFinish: bot.notifyOnFinish,
     dailyCheckIns: bot.dailyCheckIns,
+    turnAcknowledgement: bot.turnAcknowledgement ?? false,
     model: botModelLabel(bot, effective),
     thinkingLevel: bot.thinkingLevel ?? "default",
     readAloud: bot.autoSpeak,

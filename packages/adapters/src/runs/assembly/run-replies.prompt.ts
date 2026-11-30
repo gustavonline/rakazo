@@ -15,6 +15,28 @@ export function messagesModeReplyGuidance(maxLength = messageUserMaxLength()): s
   return `Text you write while working is private and never shown to the person. To tell them anything before your final answer, such as what you are starting on, something important you found, or a question, call message_user with one or two short sentences (at most ${maxLength} characters). Your final answer, the text you write after your last tool call, is shown. Put the complete answer there, never in message_user.`;
 }
 
+/**
+ * The opt-in opening status line (OpenBot's natural turn reminder): one plain line on what the bot
+ * understood and checks first, a short line along the way on long work, then a short final answer.
+ * Chat mode writes the lines as text before tool calls, which a user-started turn shows in chat.
+ */
+export const TURN_ACKNOWLEDGEMENT_GUIDANCE =
+  "If you use a tool, first write one plain line: what you understood and check first, not which tool. When the work will take minutes, write one more short line along the way, not one per tool call, and do not narrate routine steps. Then give a short final answer with the complete result after your last tool call. Write these lines in the user's reply language. Thinking stays private. The user's instructions come first: when they ask for no status line or progress updates, write none and give only the result.";
+
+export function turnAcknowledgementMessagesGuidance(maxLength = messageUserMaxLength()): string {
+  return `Text you write while working is private and never shown to the person. If you use a tool, first call message_user with one plain line: what you understood and check first, not which tool. When the work will take minutes, send one more short line along the way with message_user, not one per tool call. Keep each under ${maxLength} characters and in the user's reply language. Your final answer, the text you write after your last tool call, is shown: keep it short and put the complete result there, never in message_user. The user's instructions come first: when they ask for no status line or progress updates, send none and give only the result.`;
+}
+
+/**
+ * Turns the user started and waits on: their message in the app or a chat app they linked, or a
+ * follow-up they wrote. Routines, webhooks, bot messages, reactions and call ends are not.
+ */
+export function turnAcknowledgementApplies(trigger: string, ownerStartedRun: boolean): boolean {
+  return (
+    ownerStartedRun && (trigger === "user" || trigger === "messaging" || trigger === "follow_up")
+  );
+}
+
 export const ROUTINE_SILENT_REPLY_GUIDANCE = `If this routine's prompt, or the instructions it points to, says to stay silent when there is nothing to report, the entire final assistant reply must be exactly ${NO_RESPONSE} — no surrounding prose, no variants, no progress updates, no all-clear, and no meta note that you are staying silent. An instruction to leave the reply empty or write nothing means the same: reply ${NO_RESPONSE}. Do not call message_user unless you have something to report. Nobody is waiting on this run: call ask_user only for a real decision the person must make, never to end the turn without writing.`;
 
 export const REACTION_SILENT_REPLY_GUIDANCE = `The user reacted with an emoji to your message. Reply only if the reaction calls for it, such as a correction after 👎, a go-ahead on something you proposed, or a question. Otherwise the entire final assistant reply must be exactly ${NO_RESPONSE}, with no message_user call.`;
@@ -69,8 +91,18 @@ export function runReplyMode(
     : "chat";
 }
 
-export function runReplyGuidance(trigger: string, replyMode: ReplyMode = "chat"): string {
-  if (replyMode === "messages") return messagesModeReplyGuidance();
+export function runReplyGuidance(
+  trigger: string,
+  replyMode: ReplyMode = "chat",
+  options?: { turnAcknowledgement?: boolean; ownerStartedRun?: boolean },
+): string {
+  const acknowledge =
+    options?.turnAcknowledgement === true &&
+    turnAcknowledgementApplies(trigger, options.ownerStartedRun === true);
+  if (replyMode === "messages") {
+    return acknowledge ? turnAcknowledgementMessagesGuidance() : messagesModeReplyGuidance();
+  }
+  if (acknowledge) return TURN_ACKNOWLEDGEMENT_GUIDANCE;
   if (trigger === "reaction") return REACTION_SILENT_REPLY_GUIDANCE;
   if (isBackgroundRunTrigger(trigger)) return TICKET_SILENT_REPLY_GUIDANCE;
   return runAllowsSilentEmpty(trigger) ? ROUTINE_SILENT_REPLY_GUIDANCE : longWorkProgressGuidance();

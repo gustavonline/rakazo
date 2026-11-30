@@ -51,6 +51,7 @@ export const AnalyticsBotSetting = z.enum([
   "team_chat",
   "cross_space",
   "daily_check_ins",
+  "turn_acknowledgement",
   "fleet_management",
   "reply_mode",
   "tools",

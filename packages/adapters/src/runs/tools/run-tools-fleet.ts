@@ -330,6 +330,7 @@ export const fleetTools: ToolHandlers = {
         color: true,
         notifyOnFinish: true,
         dailyCheckIns: true,
+        turnAcknowledgement: true,
         modelProvider: true,
         modelId: true,
         thinkingLevel: true,
