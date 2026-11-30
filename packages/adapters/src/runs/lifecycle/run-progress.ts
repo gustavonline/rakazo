@@ -31,6 +31,7 @@ import {
 } from "../assembly/silent-reply.js";
 import type { ExecutorDeps } from "../executor/executor-deps.js";
 import { PAGE_BROWSER_TOOL_NAMES } from "../tools/run-tool-selection.js";
+import { repeatsShownText } from "./shown-text.js";
 import {
   clampUserProgressMessage,
   extractNarrationText,
@@ -350,6 +351,11 @@ export async function publishMidTurnNarration(
   // Text the redactor still holds back belongs to the text just taken out.
   reply.redactor.skip();
   const promotes = runPromotesMidTurnNarration(run.trigger);
+  // Text that repeats what this run already posted is not posted or kept a second time.
+  if (repeatsShownText(text, reply.midTurnUserTexts)) {
+    reply.narrationStatusShowing = false;
+    return undefined;
+  }
   if (
     text.length <= USER_PROGRESS_MESSAGE_MAX_LENGTH &&
     (canPublishDurableNarration(ctx) ||

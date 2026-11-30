@@ -9,11 +9,11 @@ import { messageUserMaxLength } from "../lifecycle/user-progress.js";
 import { NO_RESPONSE } from "./silent-reply.js";
 
 export function longWorkProgressGuidance(maxLength = messageUserMaxLength()): string {
-  return `Send progress updates only when the work will take minutes — long computer tasks or multi-step jobs — never for quick replies and never to announce that you are starting. The one exception: once you are working in a browser or on a desktop on a task that will take a few minutes, tell the person right away with message_user that it will take a while. Even then send at most a few brief updates (a sentence or two each), not one per tool call, and do not narrate routine steps. Thinking stays private. message_user is capped at ${maxLength} characters and will be silently cut off if you exceed it \u2014 never put your final answer, a report, or any long-form deliverable in it. Always put the complete final answer in your normal reply, never split across message_user calls, and never assume a message_user update already delivered your content.`;
+  return `Send progress updates only when the work will take minutes — long computer tasks or multi-step jobs — never for quick replies and never to announce that you are starting. The one exception: once you are working in a browser or on a desktop on a task that will take a few minutes, tell the person right away with message_user that it will take a while. Even then send at most a few brief updates (a sentence or two each), not one per tool call, and do not narrate routine steps. Thinking stays private. message_user is capped at ${maxLength} characters and will be silently cut off if you exceed it \u2014 never put your final answer, a report, or any long-form deliverable in it. Always put the complete final answer in your normal reply, never split across message_user calls, and never assume a message_user update already delivered your content. Never repeat what the person already saw in this turn: the final reply holds only what is new, and Rakazo drops a repeated line or paragraph.`;
 }
 
 export function messagesModeReplyGuidance(maxLength = messageUserMaxLength()): string {
-  return `Text you write while working is private and never shown to the person. To tell them anything before your final answer, such as what you are starting on, something important you found, or a question, call message_user with one or two short sentences (at most ${maxLength} characters). Your final answer, the text you write after your last tool call, is shown. Put the complete answer there, never in message_user.`;
+  return `Text you write while working is private and never shown to the person. To tell them anything before your final answer, such as what you are starting on, something important you found, or a question, call message_user with one or two short sentences (at most ${maxLength} characters). Your final answer, the text you write after your last tool call, is shown. Put the complete answer there, never in message_user. Never repeat what the person already saw in this turn: the final reply holds only what is new, and Rakazo drops a repeated line or paragraph.`;
 }
 
 /**
@@ -28,11 +28,11 @@ export const TURN_ACKNOWLEDGEMENT_GUIDANCE =
 
 /** The natural turn style in chat mode: the base plus how a later line reaches the person at once. */
 export function turnAcknowledgementGuidance(maxLength = messageUserMaxLength()): string {
-  return `${TURN_ACKNOWLEDGEMENT_GUIDANCE} Send such a later line with message_user, one short sentence under ${maxLength} characters; text between tool calls is not shown until the turn ends. Never put the result in message_user.`;
+  return `${TURN_ACKNOWLEDGEMENT_GUIDANCE} Send such a later line with message_user, one short sentence under ${maxLength} characters; text between tool calls is not shown until the turn ends. Never put the result in message_user. Never repeat what the person already saw in this turn: the final reply holds only what is new, and Rakazo drops a repeated line or paragraph.`;
 }
 
 export function turnAcknowledgementMessagesGuidance(maxLength = messageUserMaxLength()): string {
-  return `Text you write while working is private and never shown to the person. Answer in plain words, shortest complete answer first; no filler, apologies, or recaps. If no tool is needed, just answer. Otherwise, before the first tool call, call message_user with one line: in your own words, not a stock confirmation, what you understood and check first; name the work, not tools; for a long job, add the expected time. When you hand work to a teammate, that line says who gets it and what comes back. After it, call message_user again only for a plan-changing finding, a failure, or a decision the person must make, never for routine progress. Keep each under ${maxLength} characters and in the person's reply language. Your final answer, the text you write after your last tool call, is shown: keep it short and put the complete result there, never in message_user, with a few words for each technical term and what you could not check. Until a teammate replies, say you wait. The person's instructions come first: when they ask for no status line or progress updates, send none and give only the result.`;
+  return `Text you write while working is private and never shown to the person. Answer in plain words, shortest complete answer first; no filler, apologies, or recaps. If no tool is needed, just answer. Otherwise, before the first tool call, call message_user with one line: in your own words, not a stock confirmation, what you understood and check first; name the work, not tools; for a long job, add the expected time. When you hand work to a teammate, that line says who gets it and what comes back. After it, call message_user again only for a plan-changing finding, a failure, or a decision the person must make, never for routine progress. Keep each under ${maxLength} characters and in the person's reply language. Your final answer, the text you write after your last tool call, is shown: keep it short and put the complete result there, never in message_user, with a few words for each technical term and what you could not check. Until a teammate replies, say you wait. The person's instructions come first: when they ask for no status line or progress updates, send none and give only the result. Never repeat what the person already saw in this turn: the final reply holds only what is new, and Rakazo drops a repeated line or paragraph.`;
 }
 
 /**
@@ -229,10 +229,39 @@ export function completionMessageSegments(
  * turn and the task with it; without that tool it is only asked to take the message into account.
  */
 export function midTaskMessagePrompt(text: string, canMessageUser: boolean): string {
-  const next = canMessageUser
-    ? "If it asks something or changes the plan, answer briefly with message_user, then continue the task."
-    : "Take it into account and continue the task.";
-  return `The person sent this while you were working:\n\n${text}\n\n${next}`;
+  return `The person sent this while you were working:\n\n${text}\n\n${midTaskMessageNote(canMessageUser)}`;
+}
+
+/**
+ * Ported from OpenBot's steer note (developer-instructions.ts steerNote, HEAD 893efad): the
+ * message adds to the work instead of restarting it, and its answer is given once. Rakazo adds
+ * where that answer goes, and that the final reply does not give it again.
+ */
+function midTaskMessageNote(canMessageUser: boolean): string {
+  const rest =
+    "If it changes or corrects the work, apply the change from this point. Then continue the task where you left off; do not start it again. Stop only when it tells you to stop or to do different work.";
+  return canMessageUser
+    ? `It adds to your current work and does not cancel it. If it asks something or changes the plan, answer it once, briefly, with message_user; your final reply does not repeat that answer. ${rest}`
+    : `It adds to your current work and does not cancel it. Take it into account. ${rest}`;
+}
+
+/**
+ * Several of the person's messages taken up at once, as OpenBot frames a turn that starts with
+ * several queued messages ("This turn starts with N messages. Read all of them before you
+ * answer."): one answer for all of them, not one per message.
+ */
+export function midTaskMessagesNote(count: number): string {
+  return `These ${count} messages arrived together. Read all of them before you answer, and answer them together, once.`;
+}
+
+/**
+ * Messages that arrived after the run's last model call are answered by a continuation run.
+ * They came after the reply the person already has, so the continuation answers them together
+ * and does not give that reply again.
+ */
+export function steeringContinuationNote(count: number): string {
+  const messages = count === 1 ? "This message" : `These ${count} messages`;
+  return `${messages} arrived after your last reply, which the person already has. Read all of ${count === 1 ? "it" : "them"} and answer in one reply; do not repeat what you already told the person.`;
 }
 
 const MID_TASK_SOURCES = {

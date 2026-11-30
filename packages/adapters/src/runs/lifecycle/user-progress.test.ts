@@ -6,6 +6,8 @@ import {
   longWorkProgressGuidance,
   midTaskMessageFromPrompt,
   midTaskMessagePrompt,
+  midTaskMessagesNote,
+  steeringContinuationNote,
 } from "../assembly/run-replies.prompt.js";
 import {
   assistantTurnSeparator,
@@ -221,7 +223,7 @@ describe("narrationStatusLine", () => {
 describe("midTaskMessagePrompt", () => {
   it("asks for a short answer through message_user, then the rest of the task", () => {
     expect(midTaskMessagePrompt("Still working?", true)).toBe(
-      "The person sent this while you were working:\n\nStill working?\n\nIf it asks something or changes the plan, answer briefly with message_user, then continue the task.",
+      "The person sent this while you were working:\n\nStill working?\n\nIt adds to your current work and does not cancel it. If it asks something or changes the plan, answer it once, briefly, with message_user; your final reply does not repeat that answer. If it changes or corrects the work, apply the change from this point. Then continue the task where you left off; do not start it again. Stop only when it tells you to stop or to do different work.",
     );
   });
 
@@ -230,6 +232,20 @@ describe("midTaskMessagePrompt", () => {
     expect(prompt).toContain("\n\nStill working?\n\n");
     expect(prompt).toContain("continue the task");
     expect(prompt).not.toMatch(/reply|answer/);
+  });
+});
+
+describe("several mid-task messages and continuations", () => {
+  it("asks for one answer to several messages taken up at once", () => {
+    expect(midTaskMessagesNote(3)).toBe(
+      "These 3 messages arrived together. Read all of them before you answer, and answer them together, once.",
+    );
+  });
+
+  it("tells a continuation its messages came after the reply the person has", () => {
+    expect(steeringContinuationNote(2)).toContain("These 2 messages arrived after your last reply");
+    expect(steeringContinuationNote(2)).toContain("do not repeat what you already told the person");
+    expect(steeringContinuationNote(1)).toContain("This message arrived after your last reply");
   });
 });
 

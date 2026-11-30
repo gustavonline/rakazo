@@ -24,6 +24,7 @@ import {
   MODEL_IMAGE_INPUT_ERROR,
   MODEL_OUTPUT_CUT_ERROR,
   modelFallbackFailure,
+  STEERING_CONTINUATION_PROMPT,
 } from "@rakazo/core";
 import { getLogger } from "@rakazo/logging";
 import {
@@ -43,6 +44,8 @@ import {
 import {
   midTaskMessageFromPrompt,
   midTaskMessagePrompt,
+  midTaskMessagesNote,
+  steeringContinuationNote,
 } from "../../runs/assembly/run-replies.prompt.js";
 import { runToolCallIds, uniqueToolCallIdStream } from "../../runs/turn/tool-call-ids.js";
 import type { ComputerModeCheckpoint } from "../../runs/turn/turn-checkpoint.js";
@@ -395,7 +398,11 @@ export class PiAgentRuntime implements AgentRuntime {
           prompt = request.prompt,
         ) =>
           initialSteering.length
-            ? `${prompt}\n\nAdditional user context:\n${initialSteering.map(text).join("\n")}`
+            ? `${prompt}\n\nAdditional user context:\n${initialSteering.map(text).join("\n")}${
+                request.prompt === STEERING_CONTINUATION_PROMPT
+                  ? `\n\n${steeringContinuationNote(initialSteering.length)}`
+                  : ""
+              }`
             : prompt;
         const initialPrompt = promptWithSteering((item) => item.text);
         const systemPrompt =
@@ -787,6 +794,14 @@ export class PiAgentRuntime implements AgentRuntime {
                 timestamp: Date.now(),
               };
             });
+            // Several of the person's messages at once get one answer, not one each.
+            const fromPerson = steering.filter((item) => item.origin === "user").length;
+            if (fromPerson > 1)
+              messages.push({
+                role: "user",
+                content: midTaskMessagesNote(fromPerson),
+                timestamp: Date.now(),
+              });
             // Ordered with the turn's other events, so the run can treat it as a turn boundary.
             queue.push({
               type: "steered",

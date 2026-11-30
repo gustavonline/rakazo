@@ -66,6 +66,11 @@ import {
   withReplyToolOutcomes,
 } from "./run-progress.js";
 import {
+  blocksWithoutShownParagraphs,
+  repeatsShownText,
+  withoutShownParagraphs,
+} from "./shown-text.js";
+import {
   assistantTurnSeparator,
   botMessageOutcomeFromMidTurn,
   finalBlocksAfterMidTurnProgress,
@@ -312,6 +317,26 @@ async function applyScriptedTurns(ctx: RunContext) {
   }
 }
 
+/**
+ * The final reply holds only what is new: a paragraph that repeats a message this run already
+ * posted (an opening line, a message_user line, promoted narration) is dropped, whether Natural
+ * replies is on or off. A reply left empty then follows the usual rules for an empty or silent
+ * end. An answer to another bot's request or question is what that bot receives, and it never
+ * saw this chat, so it stays whole.
+ */
+function dropShownParagraphs(ctx: RunContext) {
+  const { reply } = ctx.state;
+  const peerIntent = ctx.source.peerMessage?.intent;
+  if (reply.midTurnUserTexts.length === 0 || ctx.state.handedOff) return;
+  if (ctx.run.trigger === "bot_message" && (peerIntent === "request" || peerIntent === "question"))
+    return;
+  reply.assembled = withoutShownParagraphs(reply.assembled, reply.midTurnUserTexts);
+  reply.messageSegments = blocksWithoutShownParagraphs(
+    reply.messageSegments,
+    reply.midTurnUserTexts,
+  );
+}
+
 /** The reply the run finalizes with, after silence, fallbacks and redaction. */
 async function finalReply(ctx: RunContext) {
   const { run } = ctx;
@@ -345,7 +370,7 @@ async function finalReply(ctx: RunContext) {
     !reply.explicitNoResponse &&
     !reply.assembled.trim() &&
     reply.lastDiscardedMidTurnNarration &&
-    reply.midTurnUserTexts.at(-1) !== reply.lastDiscardedMidTurnNarration
+    !repeatsShownText(reply.lastDiscardedMidTurnNarration, reply.midTurnUserTexts)
   ) {
     reply.assembled = reply.lastDiscardedMidTurnNarration;
     reply.currentTextSegment = reply.assembled;
@@ -353,6 +378,7 @@ async function finalReply(ctx: RunContext) {
   flushPendingTools(reply);
   await saveLatestStepScreenshot(ctx);
   reply.messageSegments = withReplyToolOutcomes(reply);
+  dropShownParagraphs(ctx);
   // Silent-allowed runs can choose an explicit NO_RESPONSE or finish empty.
   // Other runs still drop a stray sentinel at the edges of a real reply.
   // A member a group message named nobody for may end silently with the sentinel, a placeholder

@@ -1048,22 +1048,26 @@ describe("notes that can't be posted as messages", () => {
     });
   });
 
-  it("posts a repeated update when it answers the person's message", async () => {
-    expect(
-      await updateTurn(["Still checking.", "Still checking."], {
+  it("does not repeat an update to answer the person's message, and keeps the answer owed", async () => {
+    const turn = await updateTurn(
+      ["Still checking.", "Still checking.", "Two of three are done."],
+      {
         startedAt: new Date(Date.now() - 120_000),
         steerAt: 1,
-      }),
-    ).toMatchObject({ sent: ["Still checking.", "Still checking."] });
+      },
+    );
+    // The model is told the repeat was not posted; the next new line is still the answer.
+    expect(turn.sent).toEqual(["Still checking.", "Two of three are done."]);
+    expect(turn.results[1]).toMatchObject({ ok: true, posted: false });
   });
 
-  it("replies with an update it couldn't post even when an earlier message said the same", async () => {
+  it("does not reply with an update an earlier message already said", async () => {
     expect(
       await updateTurn(["A.", "B.", "C.", "A."], {
         startedAt: new Date(Date.now() - 120_000),
         final: "",
       }),
-    ).toMatchObject({ sent: ["A.", "B.", "C."], statuses: ["A."], reply: "A." });
+    ).toMatchObject({ sent: ["A.", "B.", "C."], statuses: [], reply: "" });
   });
 
   it("keeps an update it couldn't post as the reply when the bot then repeats an earlier one", async () => {
@@ -1209,7 +1213,7 @@ describe("messages mode", () => {
     expect(finalText(finalizeRun)).toBe("Here is the answer.");
   });
 
-  it("does not post the same update twice in a row", async () => {
+  it("does not post the same update twice in a run", async () => {
     const updates = ["Starting.", "Starting.", "Found it.", "Starting."];
     const { messages } = await runTurn("", false, undefined, [], "fyi", {
       ...messagesMode,
@@ -1219,7 +1223,8 @@ describe("messages mode", () => {
         yield { type: "done", text: "" };
       },
     });
-    expect(sentTexts(messages)).toEqual(["Starting.", "Found it.", "Starting."]);
+    // Not even later in the run: the person already has it.
+    expect(sentTexts(messages)).toEqual(["Starting.", "Found it."]);
   });
 
   it("keeps text written before a repeated update out of the reply", async () => {
@@ -2741,6 +2746,159 @@ describe("the natural turn style (turnAcknowledgement)", () => {
       group: { optional: true },
     });
     expect(sentTexts(group.messages)).not.toContain(notes[0]);
+  });
+
+  describe("never shows the same news twice in a run", () => {
+    const longTurn = () => new Date(Date.now() - 120_000);
+    const script = (
+      steps: Array<{ text?: string; line?: string; read?: boolean }>,
+      final: string,
+    ) =>
+      async function* (request: AgentRunRequest): AsyncGenerator<AgentRuntimeEvent> {
+        for (const [index, step] of steps.entries()) {
+          if (step.text) yield { type: "text", text: step.text };
+          const executionId = `c${index}`;
+          if (step.read) yield { type: "tool", name: "read_file", args: {}, executionId };
+          if (step.line) {
+            yield { type: "tool", name: "message_user", args: { message: step.line }, executionId };
+            results.push(
+              await request.executeTool!("message_user", { message: step.line }, executionId),
+            );
+          }
+        }
+        if (final) yield { type: "text", text: final };
+        yield { type: "done", text: "" };
+      };
+    let results: unknown[] = [];
+    // On: the opening line posts at once. Off: a long turn posts its notes and lines.
+    const modes = [
+      ["on", { turnAcknowledgement: true }],
+      ["off", { startedAt: undefined as Date | undefined }],
+    ] as const;
+    const options = (mode: (typeof modes)[number][1]) =>
+      "turnAcknowledgement" in mode ? mode : { startedAt: longTurn() };
+
+    it.each(modes)(
+      "A: a message_user line repeating the opening line is not posted (%s)",
+      async (_name, mode) => {
+        results = [];
+        const opening = "Checking March's invoices first, about a minute.";
+        const turn = await runTurn("", false, undefined, [], "fyi", {
+          ...options(mode),
+          runtime: script(
+            [
+              { text: opening, read: true },
+              { line: "Checking March invoices first — about a minute!" },
+            ],
+            "March is paid in full.",
+          ),
+        });
+        expect(sentTexts(turn.messages)).toEqual([opening]);
+        expect(results[0]).toMatchObject({ ok: true, posted: false });
+        expect(String((results[0] as { note: string }).note)).toContain("not posted again");
+        expect(finalText(turn.finalizeRun)).toBe("March is paid in full.");
+      },
+    );
+
+    it.each(modes)(
+      "B: the final reply drops a near-copy of a message_user line (%s)",
+      async (_name, mode) => {
+        results = [];
+        const line = "The API changed its auth, so I'm switching to the export file instead.";
+        const turn = await runTurn("", false, undefined, [], "fyi", {
+          ...options(mode),
+          runtime: script(
+            [{ read: true }, { line }],
+            "The API changed its auth, so I switched to the export file instead.\n\nThe export has 412 rows; all totals match.",
+          ),
+        });
+        expect(sentTexts(turn.messages)).toEqual([line]);
+        expect(finalText(turn.finalizeRun)).toBe("The export has 412 rows; all totals match.");
+      },
+    );
+
+    it.each(modes)(
+      "C: a reply ending with a repeat keeps only what is new, and a reply that is all repeat adds nothing (%s)",
+      async (_name, mode) => {
+        results = [];
+        const line = "Blocked: the bank login needs a code from your phone.";
+        const ending = await runTurn("", false, undefined, [], "fyi", {
+          ...options(mode),
+          runtime: script(
+            [{ read: true }, { line }],
+            "I fetched January and February.\n\n**Blocked:** the bank login needs a code from your phone.",
+          ),
+        });
+        expect(sentTexts(ending.messages)).toEqual([line]);
+        expect(finalText(ending.finalizeRun)).toBe("I fetched January and February.");
+        const allRepeat = await runTurn("", false, undefined, [], "fyi", {
+          ...options(mode),
+          runtime: script([{ read: true }, { line }], line),
+        });
+        expect(sentTexts(allRepeat.messages)).toEqual([line]);
+        expect(finalText(allRepeat.finalizeRun)).toBe("");
+        expect(
+          allRepeat.finalizeRun.mock.calls[0]![0].blocks.map((block) => block.kind),
+        ).not.toContain("text");
+      },
+    );
+
+    it.each(modes)(
+      "posts two different short lines and keeps a new result (%s)",
+      async (_name, mode) => {
+        results = [];
+        const turn = await runTurn("", false, undefined, [], "fyi", {
+          ...options(mode),
+          runtime: script([{ read: true }, { line: "Found it." }, { line: "Fixed it." }], "Done."),
+        });
+        expect(sentTexts(turn.messages)).toEqual(["Found it.", "Fixed it."]);
+        expect(results).toEqual([{ ok: true }, { ok: true }]);
+        expect(finalText(turn.finalizeRun)).toBe("Done.");
+      },
+    );
+
+    it.each(modes)(
+      "answers several mid-run messages once, with no repeat in a later line or the reply (%s)",
+      async (_name, mode) => {
+        results = [];
+        const answer = "Yes: I'll skip D and add B and C to the check.";
+        const turn = await runTurn("", false, undefined, [], "fyi", {
+          ...options(mode),
+          runtime: async function* (request) {
+            yield { type: "tool", name: "read_file", args: {}, executionId: "c0" };
+            // Three of the person's messages taken up at one step boundary.
+            yield { type: "steered", fromRunUser: true };
+            for (const [index, message] of [
+              answer,
+              "I'll skip D and add B and C to the check, yes.",
+            ].entries()) {
+              const executionId = `m${index}`;
+              yield { type: "tool", name: "message_user", args: { message }, executionId };
+              results.push(await request.executeTool!("message_user", { message }, executionId));
+            }
+            yield {
+              type: "text",
+              text: "Checked A, B and C: all match.\n\nI'll skip D and add B and C to the check.",
+            };
+            yield { type: "done", text: "" };
+          },
+        });
+        expect(sentTexts(turn.messages)).toEqual([answer]);
+        expect(results[1]).toMatchObject({ ok: true, posted: false });
+        expect(finalText(turn.finalizeRun)).toBe("Checked A, B and C: all match.");
+      },
+    );
+
+    it("keeps a delegated answer whole for the bot that asked", async () => {
+      results = [];
+      vi.mocked(returnBotMessageOutcome).mockClear();
+      const line = "Looked into it: the invoice is paid.";
+      const turn = await runTurn("", true, undefined, [], "request", {
+        startedAt: longTurn(),
+        runtime: script([{ read: true }, { line }], `${line}\n\nPaid on 3 March.`),
+      });
+      expect(finalText(turn.finalizeRun)).toBe(`${line}\n\nPaid on 3 March.`);
+    });
   });
 
   it("keeps routines and reactions as they are", async () => {

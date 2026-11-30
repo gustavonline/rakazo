@@ -1,4 +1,5 @@
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
+import { STEERING_CONTINUATION_PROMPT } from "@rakazo/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const captured = vi.hoisted(() => ({
@@ -53,6 +54,10 @@ vi.mock("./models/pi-openai-compatible-provider.js", () => ({
   registerOpenAiCompatibleRuntime: (models: unknown) => models,
 }));
 
+import {
+  midTaskMessagesNote,
+  steeringContinuationNote,
+} from "../../runs/assembly/run-replies.prompt.js";
 import { keptToolResult } from "../../runs/turn/tool-step-calls.js";
 import { PiAgentRuntime } from "./pi-runtime.js";
 import { isHistoryReply, toHistory } from "./pi-runtime-history.js";
@@ -323,6 +328,40 @@ describe("Pi history replay", () => {
       expect.stringContaining("A message arrived from another member of this chat"),
     ]);
     expect(String(steered[1]!.content)).not.toContain("[User]");
+  });
+
+  it("asks for one answer when several of the person's messages arrive mid-run at once", async () => {
+    const claims = [
+      [],
+      [
+        { id: "c1", messageId: "s1", text: "Also check B.", origin: "user" as const },
+        { id: "c2", messageId: "s2", text: "And C.", origin: "user" as const },
+        { id: "c3", messageId: "s3", text: "Skip D.", origin: "user" as const },
+      ],
+    ];
+    await replay({ prompt: "Check A.", claimSteering: async () => claims.shift() ?? [] });
+    const steered = (await captured.options!.prepareNextTurnWithContext!())?.messages ?? [];
+    expect(steered.map((message) => String(message.content))).toEqual([
+      expect.stringContaining("Also check B."),
+      expect.stringContaining("And C."),
+      expect.stringContaining("Skip D."),
+      midTaskMessagesNote(3),
+    ]);
+    // Each adds to the work in progress instead of restarting it (OpenBot's steer note).
+    expect(String(steered[0]!.content)).toContain("do not start it again");
+  });
+
+  it("tells a continuation that its messages came after the reply the person has", async () => {
+    await replay({
+      prompt: STEERING_CONTINUATION_PROMPT,
+      claimSteering: async () => [
+        { id: "c1", messageId: "s1", text: "Also check B.", origin: "user" as const },
+        { id: "c2", messageId: "s2", text: "And C.", origin: "user" as const },
+      ],
+    });
+    expect(captured.prompt).toBe(
+      `${STEERING_CONTINUATION_PROMPT}\n\nAdditional user context:\nAlso check B.\nAnd C.\n\n${steeringContinuationNote(2)}`,
+    );
   });
 
   it("leaves a direct chat's mid-run messages bare", async () => {

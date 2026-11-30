@@ -31,6 +31,7 @@ import {
   publishMidTurnNarration,
   showNarrationStatus,
 } from "../lifecycle/run-progress.js";
+import { repeatsShownText } from "../lifecycle/shown-text.js";
 import {
   clampUserProgressMessage,
   isProgressMessageTruncated,
@@ -306,12 +307,24 @@ export const messagingTools: ToolHandlers = {
           note: `This progress update was cut off at ${maxLength} characters and the user only saw the truncated version above — it did NOT deliver your full content. message_user is for short interim beats only, never the final answer. Put your complete answer in your normal final reply instead of relying on this truncated update.`,
         }
       : { ok: true };
-    // The person already has this text, unless it answers a message they just sent.
-    const repeat = !reply.steeringReplyPending && reply.midTurnUserTexts.at(-1) === text;
+    // The person never gets the same news twice in one run: a line that repeats one this run
+    // already posted, word for word or nearly so, is not posted again. The bot is told, so it
+    // writes only what is new, also when the line was meant to answer a mid-task message.
+    if (repeatsShownText(text, reply.midTurnUserTexts)) {
+      // Notes written before it are not a missing answer either: the person has this news.
+      if (ctx.replyMode === "messages") {
+        reply.workingNotes.length = 0;
+        reply.lastDiscardedMidTurnNarration = "";
+      }
+      return call.finish({
+        ok: true,
+        posted: false,
+        note: "Already shown to the user in this turn, so it was not posted again. Don't repeat it; say only what is new, and leave it out of your final reply.",
+      });
+    }
     // An update that can't be a chat message yet is shown as the working line, so the bot has
     // nothing to resend. As the bot's latest word, it becomes the reply if the bot writes none.
     if (
-      !repeat &&
       ctx.replyMode === "chat" &&
       !canPublishDurableProgress(reply) &&
       !canPostLongTaskHeadsUp(ctx) &&
@@ -322,7 +335,7 @@ export const messagingTools: ToolHandlers = {
       await showNarrationStatus(ctx, text);
       return call.finish(result);
     }
-    if (!repeat) await publishInterimMessage(ctx, text, true);
+    await publishInterimMessage(ctx, text, true);
     // The person already has this message; notes written before it are no longer a missing answer.
     if (ctx.replyMode === "messages") {
       reply.workingNotes.length = 0;
