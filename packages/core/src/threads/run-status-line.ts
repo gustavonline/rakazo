@@ -10,6 +10,7 @@ type StatusRun = {
   status: string;
   userId?: string;
   startedAt?: string | null;
+  workingSince?: string | null;
 };
 
 type StatusSnapshot = {
@@ -25,15 +26,16 @@ type StatusSnapshot = {
 export const WORKING_ELAPSED_AFTER_MS = 60_000;
 
 /**
- * When the longest-running current work started: the earliest start of a run that is running now.
- * A queued run has not started, and a run paused for the person is not working.
+ * When the longest-running current work started: the earliest working start of a run that is
+ * running now. A queued run has not started, and a run paused for the person is not working; a
+ * resumed run counts from its newest start ({@link StatusRun.workingSince}), live and after a reload.
  */
 export function workingSince(runs: readonly StatusRun[]): string | undefined {
   let since: string | undefined;
   for (const run of runs) {
-    if (run.status !== "running" || !run.startedAt || Number.isNaN(Date.parse(run.startedAt)))
-      continue;
-    if (!since || Date.parse(run.startedAt) < Date.parse(since)) since = run.startedAt;
+    const start = run.workingSince ?? run.startedAt;
+    if (run.status !== "running" || !start || Number.isNaN(Date.parse(start))) continue;
+    if (!since || Date.parse(start) < Date.parse(since)) since = start;
   }
   return since;
 }
@@ -76,7 +78,9 @@ export function runWaits(snapshot: StatusSnapshot | null, userId?: string): RunW
   for (const run of runs) {
     if ((run.status !== "waiting_input" && run.status !== "waiting_takeover") || !run.botId)
       continue;
-    const yours = !userId || !run.userId || run.userId === userId;
+    // Unknown on either side reads as someone else's wait, so nobody is told it waits for them
+    // when it may not.
+    const yours = Boolean(userId && run.userId && run.userId === userId);
     if (run.status === "waiting_takeover") {
       waits.push({ runId: run.id, botId: run.botId, kind: "takeover", yours });
       continue;

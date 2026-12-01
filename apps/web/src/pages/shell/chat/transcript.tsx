@@ -145,7 +145,7 @@ export const Transcript = memo(function Transcript({
   workingRoutine?: string;
   /** When the current work started, for the time shown on the working line. */
   workingSince?: string;
-  /** Runs paused for someone: what each waits for, shown while nothing else says so. */
+  /** Runs paused for someone: what each waits for, shown under the transcript below any open card. */
   waitingBots?: Array<RunWait & { bot: GroupAvatarMember }>;
   /** Your bubbles take the bot's color in its own chat. */
   userBubble?: { background: string; foreground: string };

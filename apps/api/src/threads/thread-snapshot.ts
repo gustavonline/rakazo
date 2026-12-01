@@ -100,6 +100,7 @@ export async function threadSnapshot(
               })
             : null;
         const currentRun = run?.status === "failed" && newestTerminal?.id !== run.id ? null : run;
+        const workingStarts = await runWorkingStarts(tx, activeRuns);
         const liveRuns = activeRuns.filter((run) => run.trigger !== "bot_message");
         const liveEvents =
           liveRuns.length > 0
@@ -124,8 +125,11 @@ export async function threadSnapshot(
         return {
           messagePage,
           last,
-          run: currentRun ? await mapRunWithRetryEligibility(tx, currentRun, viewerId) : null,
+          run: currentRun
+            ? await mapRunWithRetryEligibility(tx, currentRun, viewerId, workingStarts)
+            : null,
           activeRuns,
+          workingStarts,
           liveEvents,
           shared,
           computer,
@@ -141,7 +145,7 @@ export async function threadSnapshot(
       messages: messagesWithLiveEvents(core.messagePage.messages, core.liveEvents, core.activeRuns),
       olderCursor: core.messagePage.olderCursor,
       run: core.run,
-      activeRuns: core.activeRuns.map(mapRun),
+      activeRuns: core.activeRuns.map((run) => mapRun(run, core.workingStarts)),
       computer: toComputerStatus(target.botId, core.computer, core.work, core.shared, viewerId),
     };
   }
@@ -219,6 +223,7 @@ export async function threadSnapshot(
         messagePage,
         last,
         activeRuns,
+        workingStarts: await runWorkingStarts(tx, activeRuns),
         failedRun:
           terminalRun?.status === "failed" &&
           !activeRuns.some((run) => run.retryOfRunId === terminalRun.id)
@@ -248,8 +253,8 @@ export async function threadSnapshot(
     olderCursor: core.messagePage.olderCursor,
     // Match the live reducer: a failed latest terminal stays in run even while siblings are
     // still active or start late. A newer completed/cancelled terminal clears it.
-    run: core.failedRun ?? (primaryActiveRun ? mapRun(primaryActiveRun) : null),
-    activeRuns: core.activeRuns.map(mapRun),
+    run: core.failedRun ?? (primaryActiveRun ? mapRun(primaryActiveRun, core.workingStarts) : null),
+    activeRuns: core.activeRuns.map((run) => mapRun(run, core.workingStarts)),
   };
 }
 
@@ -307,35 +312,66 @@ function messagesWithLiveEvents(
   return [...persisted, ...live];
 }
 
+/**
+ * When each running run's current stretch of work started: its newest run.started event. The run
+ * row keeps the first start, but every attempt (a resume after a pause for the person included)
+ * appends run.started, and the live reducer counts from the newest one. Reporting it here keeps
+ * the working clock the same after a reload as it was live.
+ */
+async function runWorkingStarts(
+  tx: Prisma.TransactionClient,
+  runs: readonly { id: string; status: string }[],
+): Promise<ReadonlyMap<string, string>> {
+  const running = runs.filter((run) => run.status === "running").map((run) => run.id);
+  if (running.length === 0) return new Map();
+  const starts = await tx.event.groupBy({
+    by: ["runId"],
+    where: { runId: { in: running }, type: "run.started" },
+    _max: { createdAt: true },
+  });
+  const byRun = new Map<string, string>();
+  for (const start of starts) {
+    if (start.runId && start._max.createdAt) {
+      byRun.set(start.runId, start._max.createdAt.toISOString());
+    }
+  }
+  return byRun;
+}
+
 async function mapRunWithRetryEligibility(
   tx: Prisma.TransactionClient,
   run: Parameters<typeof mapRun>[0] & { sourceMessageId: string | null },
   viewerId: string | undefined,
+  workingStarts?: ReadonlyMap<string, string>,
 ) {
-  const mapped = mapRun(run);
+  const mapped = mapRun(run, workingStarts);
   if (await findRetryableReplySource(tx, run, viewerId)) {
     return { ...mapped, retryable: true };
   }
   return mapped;
 }
 
-function mapRun(run: {
-  id: string;
-  userId: string;
-  botId: string;
-  threadId: string;
-  taskId: string;
-  status: string;
-  trigger: string;
-  routineId: string | null;
-  routine?: { name: string } | null;
-  modelProvider: string | null;
-  modelId: string | null;
-  error: string | null;
-  startedAt: Date | null;
-  completedAt: Date | null;
-  createdAt: Date;
-}) {
+function mapRun(
+  run: {
+    id: string;
+    userId: string;
+    botId: string;
+    threadId: string;
+    taskId: string;
+    status: string;
+    trigger: string;
+    routineId: string | null;
+    routine?: { name: string } | null;
+    modelProvider: string | null;
+    modelId: string | null;
+    error: string | null;
+    startedAt: Date | null;
+    completedAt: Date | null;
+    createdAt: Date;
+  },
+  workingStarts?: ReadonlyMap<string, string>,
+) {
+  const workingSince = run.status === "running" ? workingStarts?.get(run.id) : undefined;
   return {
     id: run.id,
     userId: run.userId,
@@ -354,6 +390,7 @@ function mapRun(run: {
         ? runFailureError({ type: "run.failed", payload: { error: run.error } })
         : run.error,
     startedAt: run.startedAt?.toISOString() ?? null,
+    ...(workingSince ? { workingSince } : {}),
     completedAt: run.completedAt?.toISOString() ?? null,
     createdAt: run.createdAt.toISOString(),
   };

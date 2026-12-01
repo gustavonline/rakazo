@@ -161,6 +161,11 @@ export const RunSchema = z.object({
   /** The worker confirmed that this failure can start a fresh reply. */
   retryable: z.boolean().optional(),
   startedAt: z.string().nullable(),
+  /**
+   * When the current stretch of work started: the run's newest start. A run resumed after a
+   * pause starts again here, while startedAt keeps the first start. Only set while it runs.
+   */
+  workingSince: z.string().nullable().optional(),
   completedAt: z.string().nullable(),
   createdAt: z.string(),
 });

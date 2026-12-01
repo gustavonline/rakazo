@@ -702,7 +702,11 @@ describe("threadSnapshot", () => {
       $executeRaw: vi.fn(async () => 0),
       $queryRaw: vi.fn().mockResolvedValue([]),
       message: { findMany: vi.fn().mockResolvedValue([]) },
-      event: { findFirst: vi.fn().mockResolvedValue({ seq: 8 }), findMany: findManyEvents },
+      event: {
+        findFirst: vi.fn().mockResolvedValue({ seq: 8 }),
+        findMany: findManyEvents,
+        groupBy: vi.fn().mockResolvedValue([]),
+      },
       run: { findFirst: botRunFindFirst(runs), findMany: groupRunFindMany({ active: runs }) },
     };
     const prisma = {
@@ -761,6 +765,7 @@ describe("threadSnapshot", () => {
         event: {
           findFirst: vi.fn().mockResolvedValue({ seq: 4 }),
           findMany: findManyEvents,
+          groupBy: vi.fn().mockResolvedValue([]),
         },
         run: {
           findFirst: botRunFindFirst([run]),
@@ -850,6 +855,7 @@ describe("threadSnapshot", () => {
       event: {
         findFirst: vi.fn().mockResolvedValue(null),
         findMany: findManyEvents,
+        groupBy: vi.fn().mockResolvedValue([]),
       },
       run: { findFirst: findFirstRun, findMany: vi.fn().mockResolvedValue([]) },
     };
@@ -931,6 +937,7 @@ describe("threadSnapshot", () => {
               event: {
                 findFirst: vi.fn().mockResolvedValue(null),
                 findMany: vi.fn().mockResolvedValue([]),
+                groupBy: vi.fn().mockResolvedValue([]),
               },
               run: {
                 findFirst: botRunFindFirst([waitingPeer, olderUser]),
@@ -980,6 +987,7 @@ describe("threadSnapshot", () => {
                 event: {
                   findFirst: vi.fn().mockResolvedValue(null),
                   findMany: vi.fn().mockResolvedValue([]),
+                  groupBy: vi.fn().mockResolvedValue([]),
                 },
                 run: {
                   findFirst: botRunFindFirst([waitingTicket]),
@@ -1044,6 +1052,7 @@ describe("threadSnapshot", () => {
       event: {
         findFirst: vi.fn().mockResolvedValue(null),
         findMany: vi.fn(),
+        groupBy: vi.fn().mockResolvedValue([]),
       },
       run: { findFirst: findFirstRun, findMany: vi.fn().mockResolvedValue([]) },
     };
@@ -1463,6 +1472,7 @@ describe("threadSnapshot", () => {
       event: {
         findFirst: vi.fn().mockResolvedValue({ seq: 12 }),
         findMany: vi.fn().mockResolvedValue([]),
+        groupBy: vi.fn().mockResolvedValue([]),
       },
       run: { findMany: findManyRuns },
     };
@@ -1518,6 +1528,7 @@ describe("threadSnapshot", () => {
       event: {
         findFirst: vi.fn().mockResolvedValue({ seq: 12 }),
         findMany: vi.fn().mockResolvedValue([]),
+        groupBy: vi.fn().mockResolvedValue([]),
       },
       run: {
         findFirst: vi.fn(async (args: { where?: { status?: unknown } }) =>
@@ -1655,6 +1666,7 @@ function groupPrisma(findManyRuns: ReturnType<typeof groupRunFindMany>) {
     event: {
       findFirst: vi.fn().mockResolvedValue(null),
       findMany: vi.fn().mockResolvedValue([]),
+      groupBy: vi.fn().mockResolvedValue([]),
     },
     run: { findMany: findManyRuns },
   };
@@ -5122,6 +5134,7 @@ describe("helper snapshot settlement", () => {
           findMany: vi.fn(async (input: { where: { type: { in: string[] } } }) =>
             history.filter((event) => input.where.type.in.includes(event.type)),
           ),
+          groupBy: vi.fn().mockResolvedValue([]),
         },
         run: { findFirst: botRunFindFirst(runs), findMany: groupRunFindMany({ active: runs }) },
       };

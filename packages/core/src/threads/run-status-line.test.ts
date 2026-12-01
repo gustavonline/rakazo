@@ -79,6 +79,22 @@ describe("working time on the status line", () => {
       createdAt: "2026-12-01T10:20:00.000Z",
     });
     expect(workingSince(resumed?.activeRuns ?? [])).toBe("2026-12-01T10:20:00.000Z");
+    // The first start stays, as on the server's run row; only the working start moves.
+    expect(resumed?.activeRuns?.[0]?.startedAt).toBe("2026-12-01T10:00:00.000Z");
+    expect(resumed?.activeRuns?.[0]?.workingSince).toBe("2026-12-01T10:20:00.000Z");
+  });
+
+  it("counts from the working start a snapshot reports, not the first start", () => {
+    // After a reload the run row's first start comes with the newest run.started as workingSince,
+    // so the clock reads the same as it did live.
+    expect(
+      workingSince([
+        {
+          ...run("resumed", "running", "2026-12-01T10:00:00.000Z"),
+          workingSince: "2026-12-01T10:20:00.000Z",
+        },
+      ]),
+    ).toBe("2026-12-01T10:20:00.000Z");
   });
 });
 
@@ -115,6 +131,14 @@ describe("what a paused run waits for", () => {
       { runId: "other", botId: "bot-other", kind: "answer", yours: false },
     ]);
     expect(runWaits(null)).toEqual([]);
+    // Without a known viewer or a known run user, nobody is told the wait is theirs.
+    expect(runWaits(snapshot).every((wait) => !wait.yours)).toBe(true);
+    expect(
+      runWaits(
+        { messages: [], activeRuns: [{ id: "x", botId: "b", status: "waiting_input" }] },
+        "me",
+      ),
+    ).toEqual([{ runId: "x", botId: "b", kind: "answer", yours: false }]);
     expect(
       runWaits({ messages: [], run: run("solo", "waiting_takeover") }).map((wait) => wait.kind),
     ).toEqual(["takeover"]);
