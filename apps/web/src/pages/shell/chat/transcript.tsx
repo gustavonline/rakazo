@@ -17,6 +17,7 @@ import {
   isPeerReceiptBlocks,
   liveActivityLine,
   liveMessageComposing,
+  liveWorkingStepOf,
   messageSteeringState,
   peerExchangeLines,
   projectBotMentions,
@@ -98,6 +99,8 @@ export const Transcript = memo(function Transcript({
   workingBots,
   workingRoutine,
   workingSince,
+  workingPlain = false,
+  plainStepsBot,
   waitingBots = [],
   steering,
   userBubble,
@@ -148,6 +151,13 @@ export const Transcript = memo(function Transcript({
   workingRoutine?: string;
   /** When the current work started, for the time shown on the working line. */
   workingSince?: string;
+  /**
+   * Every working bot has Natural replies on: the working line names the step it is on, or says
+   * it is reviewing the result between steps, instead of only a tool's status line.
+   */
+  workingPlain?: boolean;
+  /** Whether a bot's live step list starts closed (Natural replies on). */
+  plainStepsBot?: (botId: string | undefined) => boolean;
   /** Runs paused for someone: what each waits for, shown under the transcript below any open card. */
   waitingBots?: Array<RunWait & { bot: GroupAvatarMember }>;
   /** Messages sent while a bot was busy, queued or read by its run. */
@@ -324,8 +334,16 @@ export const Transcript = memo(function Transcript({
   );
   const shownItems = showTail ? items.slice(-FIRST_FRAME_ROWS) : items;
   const continuedSenderIds = continuedSenderMessageIds(shownItems, separatorIds, unreadDividerId);
+  const workingStep = workingPlain ? liveWorkingStepOf(messages) : undefined;
   const workingLabel =
-    liveActivityLine(messages) ?? (workingRoutine ? t`Running ${workingRoutine}…` : t`Thinking…`);
+    liveActivityLine(messages) ??
+    (workingStep?.kind === "step"
+      ? workingStep.label
+      : workingStep?.kind === "reviewing"
+        ? t`Reviewing the result…`
+        : workingRoutine
+          ? t`Running ${workingRoutine}…`
+          : t`Thinking…`);
   const [quoteDraft, setQuoteDraft] = useState<{
     message: ThreadMessage;
     text: string;
@@ -828,6 +846,7 @@ export const Transcript = memo(function Transcript({
                         onOpenAgentImport={onOpenAgentImport}
                         rpc={rpc}
                         showToolActivity={showToolActivity}
+                        plainSteps={plainStepsBot?.(message.botId) ?? false}
                         onReply={onReply}
                         onMarkUnread={onMarkUnread}
                         onReact={onReact}

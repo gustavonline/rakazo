@@ -697,3 +697,27 @@ it("ticks the working time after a minute and stops it while the run waits for a
     vi.useRealTimers();
   }
 });
+
+it("names the current step, then says it is reviewing the result, for a Natural replies bot", () => {
+  const live = (outcomes?: { succeeded: number }): ThreadMessage => ({
+    id: "progress:run",
+    threadId: "thread",
+    seq: 9999,
+    role: "bot",
+    botId: "bot",
+    createdAt: at(120),
+    blocks: [{ kind: "steps", steps: [{ label: "Web search", count: 1, outcomes }] }],
+  });
+  const workingLine = () => container.querySelector('[role="status"] .text-shimmer')?.textContent;
+  render({ ...baseProps([...history(), live()]), workingPlain: true, plainStepsBot: () => true });
+  expect(workingLine()).toBe("Web search");
+  render({
+    ...baseProps([...history(), live({ succeeded: 1 })]),
+    workingPlain: true,
+    plainStepsBot: () => true,
+  });
+  expect(workingLine()).toBe("Reviewing the result…");
+  // Without Natural replies the line keeps its old wording.
+  render(baseProps([...history(), live({ succeeded: 1 })]));
+  expect(workingLine()).toBe("Thinking…");
+});

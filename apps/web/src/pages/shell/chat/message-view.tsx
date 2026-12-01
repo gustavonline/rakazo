@@ -94,6 +94,7 @@ export const MessageView = memo(function MessageView({
   onOpenAgentImport,
   rpc,
   showToolActivity,
+  plainSteps = false,
   onReply,
   onMarkUnread,
   markedUnread = false,
@@ -152,6 +153,8 @@ export const MessageView = memo(function MessageView({
   onOpenAgentImport?: () => void;
   rpc: ReturnType<typeof createSpaceRpc>;
   showToolActivity: boolean;
+  /** The bot has Natural replies on: its live step list starts closed under the working line. */
+  plainSteps?: boolean;
   onReply: (message: ThreadMessage) => void;
   onMarkUnread: (message: ThreadMessage) => void;
   markedUnread?: boolean;
@@ -287,7 +290,11 @@ export const MessageView = memo(function MessageView({
         <>
           {messageContext}
           <div className="relative">
-            <ToolOnlyNarration blocks={visibleNarrationBlocks} live={isLive} />
+            <ToolOnlyNarration
+              blocks={visibleNarrationBlocks}
+              live={isLive}
+              collapsed={plainSteps}
+            />
             {hoverActions}
           </div>
         </>
@@ -311,6 +318,7 @@ export const MessageView = memo(function MessageView({
                       live={isLive}
                       stepCount={toolStepCount(block.steps)}
                       durationMs={block.durationMs}
+                      collapsed={plainSteps}
                     >
                       <ToolSteps
                         steps={block.steps}
@@ -364,6 +372,7 @@ export const MessageView = memo(function MessageView({
                 steps={block.steps}
                 stepCount={toolStepCount(block.steps)}
                 durationMs={block.durationMs}
+                collapsed={plainSteps}
               />
             );
           }

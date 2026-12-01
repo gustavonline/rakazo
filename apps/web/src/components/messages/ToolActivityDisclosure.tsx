@@ -81,11 +81,17 @@ export function ToolActivityDisclosure({
   live,
   stepCount,
   durationMs,
+  collapsed = false,
   children,
 }: {
   live: boolean;
   stepCount: number;
   durationMs?: number;
+  /**
+   * Keep the step list closed while live too. With Natural replies the working line names the
+   * current step, so the list only opens when the person asks for it.
+   */
+  collapsed?: boolean;
   children: ReactNode;
 }) {
   const duration = formatCompactDuration(durationMs);
@@ -93,7 +99,7 @@ export function ToolActivityDisclosure({
   return (
     <Collapsible
       key={live ? "working" : "actions"}
-      defaultOpen={live}
+      defaultOpen={live && !collapsed}
       data-testid="tool-activity"
       data-live={live || undefined}
       className="group"
@@ -132,16 +138,23 @@ export function StandaloneToolActivity({
   steps,
   stepCount,
   durationMs,
+  collapsed,
 }: {
   live: boolean;
   steps: readonly ToolStep[];
   stepCount: number;
   durationMs?: number;
+  collapsed?: boolean;
 }) {
   return (
     <div className="flex justify-start" dir="ltr" data-testid="tool-activity-line">
       <div className="max-w-full min-w-0 ps-1">
-        <ToolActivityDisclosure live={live} stepCount={stepCount} durationMs={durationMs}>
+        <ToolActivityDisclosure
+          live={live}
+          stepCount={stepCount}
+          durationMs={durationMs}
+          collapsed={collapsed}
+        >
           <ToolSteps
             steps={steps}
             currentIndex={live ? steps.length - 1 : undefined}
@@ -157,9 +170,11 @@ export function StandaloneToolActivity({
 export function ToolOnlyNarration({
   blocks,
   live,
+  collapsed,
 }: {
   blocks: readonly ThreadMessage["blocks"][number][];
   live: boolean;
+  collapsed?: boolean;
 }) {
   return (
     <>
@@ -171,6 +186,7 @@ export function ToolOnlyNarration({
             steps={block.steps}
             stepCount={toolStepCount(block.steps)}
             durationMs={block.durationMs}
+            collapsed={collapsed}
           />
         ) : null,
       )}

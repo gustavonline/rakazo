@@ -6,7 +6,11 @@ import type {
 } from "@rakazo/contracts";
 import { describe, expect, it } from "vitest";
 import { answerableAskMessageIds, dismissableAskMessageIds } from "../asks/answerable-ask.js";
-import { projectMessages, withLiveStreamingProgress } from "../messages/events.js";
+import {
+  liveWorkingStepOf,
+  projectMessages,
+  withLiveStreamingProgress,
+} from "../messages/events.js";
 import { prependThreadHistoryPage } from "../messages/message-pages.js";
 import type { LiveThreadMessage, LiveThreadSnapshot } from "./thread-snapshot-events.js";
 import {
@@ -1150,6 +1154,39 @@ describe("thread event reduction", () => {
     expect(late?.cursor).toBe(7);
   });
 
+  it("settles the live step when its call completes, and ignores a completion with no live row", () => {
+    const called = reduceThreadSnapshot(
+      snapshot([]),
+      event({ type: "agent.tool.called", seq: 4, runId: "run-1", payload: { name: "web_search" } }),
+    );
+    const done = reduceThreadSnapshot(
+      called,
+      event({
+        type: "agent.tool.completed",
+        seq: 5,
+        runId: "run-1",
+        payload: { name: "web_search", outcome: "succeeded" },
+      }),
+    );
+    expect(done?.messages[0]?.blocks).toEqual([
+      { kind: "steps", steps: [{ label: "Web search", count: 1, outcomes: { succeeded: 1 } }] },
+    ]);
+    expect(liveWorkingStepOf(done?.messages ?? [])).toEqual({ kind: "reviewing" });
+    expect(done?.cursor).toBe(5);
+
+    const orphan = reduceThreadSnapshot(
+      snapshot([]),
+      event({
+        type: "agent.tool.completed",
+        seq: 6,
+        runId: "run-2",
+        payload: { name: "web_search", outcome: "succeeded" },
+      }),
+    );
+    expect(orphan?.messages).toEqual([]);
+    expect(orphan?.cursor).toBe(6);
+  });
+
   it("accumulates tool-call steps and collapses repeats into a count", () => {
     const initial = snapshot([]);
 
@@ -1197,7 +1234,7 @@ describe("thread event reduction", () => {
     ]);
   });
 
-  it("advances past tool completion audit events without adding a visible message", () => {
+  it("settles the live step on a tool completion without adding a visible message", () => {
     const initial = snapshot(
       [
         message(
@@ -1219,7 +1256,13 @@ describe("thread event reduction", () => {
     );
 
     expect(next?.cursor).toBe(5);
-    expect(next?.messages).toEqual(initial.messages);
+    expect(next?.messages).toHaveLength(1);
+    expect(next?.messages[0]?.blocks).toEqual([
+      {
+        kind: "steps",
+        steps: [{ label: "Slack find channels", count: 1, outcomes: { succeeded: 1 } }],
+      },
+    ]);
   });
 
   it("holds a tool call that lands mid-sentence until the sentence completes", () => {

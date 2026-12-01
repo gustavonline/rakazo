@@ -119,6 +119,12 @@ export function projectMessages(
       };
       continue;
     }
+    if (event.type === "agent.tool.completed") {
+      if (!showsAsLiveStep(payload.name)) continue;
+      const live = event.runId ? liveById.get(progressMessageId(event)) : undefined;
+      if (live) live.blocks = reduceLiveMessageBlocks(live.blocks, toolDoneUpdate(payload));
+      continue;
+    }
     if (event.type === "agent.tool.called") {
       if (!showsAsLiveStep(payload.name)) continue;
       const live = liveProjection(event, createdAt);
@@ -326,12 +332,90 @@ function clampRunFailure(message: string): string {
 
 export type LiveMessageUpdate =
   | { type: "progress"; payload: Record<string, unknown> | undefined }
-  | { type: "tool"; name: string };
+  | { type: "tool"; name: string }
+  /** A shown call finished: it settles the earliest step that still has a call running. */
+  | { type: "tool_done"; outcome: ToolStepOutcome };
+
+/** The live update for an `agent.tool.completed` event's payload. */
+export function toolDoneUpdate(
+  payload: Record<string, unknown> | undefined,
+): Extract<LiveMessageUpdate, { type: "tool_done" }> {
+  const outcome = payload?.outcome;
+  return {
+    type: "tool_done",
+    outcome: outcome === "succeeded" ? "succeeded" : outcome === "error" ? "failed" : "stopped",
+  };
+}
+
+function settledCalls(step: ToolStep): number {
+  const outcomes = step.outcomes ?? {};
+  return (outcomes.succeeded ?? 0) + (outcomes.failed ?? 0) + (outcomes.stopped ?? 0);
+}
+
+/**
+ * Marks the earliest live step with a call still running as having one more call finished.
+ * Calls start in step order, so the count stays right when calls run side by side. A call
+ * that has no step yet (its name is still waiting behind streamed text) changes nothing.
+ */
+function settleLiveToolCall(
+  blocks: readonly MessageBlock[],
+  outcome: ToolStepOutcome,
+): MessageBlock[] {
+  for (let b = 0; b < blocks.length; b += 1) {
+    const block = blocks[b];
+    if (block?.kind !== "steps") continue;
+    const open = block.steps.findIndex((step) => settledCalls(step) < step.count);
+    if (open === -1) continue;
+    const steps = block.steps.map((step, index) =>
+      index === open
+        ? {
+            ...step,
+            outcomes: { ...step.outcomes, [outcome]: (step.outcomes?.[outcome] ?? 0) + 1 },
+          }
+        : step,
+    );
+    return [...blocks.slice(0, b), { ...block, steps }, ...blocks.slice(b + 1)];
+  }
+  return [...blocks];
+}
+
+/**
+ * What a live run is doing between its streamed words, for the one-line working view: the
+ * step that is still running, or `reviewing` once every shown call has finished and the bot
+ * has not started writing or calling again. Undefined before the first step.
+ */
+export function liveWorkingStep(
+  blocks: readonly MessageBlock[],
+): { kind: "step"; label: string } | { kind: "reviewing" } | undefined {
+  const tail = blocks.at(-1);
+  const waiting = tail?.kind === "progress" ? tail.pendingToolNames?.at(-1) : undefined;
+  if (waiting) return { kind: "step", label: humanizeToolName(waiting) };
+  let running: ToolStep | undefined;
+  let any = false;
+  for (const block of blocks) {
+    if (block.kind !== "steps") continue;
+    for (const step of block.steps) {
+      any = true;
+      if (settledCalls(step) < step.count) running = step;
+    }
+  }
+  if (running) return { kind: "step", label: running.label };
+  return any ? { kind: "reviewing" } : undefined;
+}
+
+/** The newest live run's working step, as `liveActivityLine` reads its status line. */
+export function liveWorkingStepOf(
+  messages: readonly { id: string; blocks: readonly MessageBlock[] }[],
+): ReturnType<typeof liveWorkingStep> {
+  const live = messages.findLast((message) => message.id.startsWith("progress:"));
+  return live ? liveWorkingStep(live.blocks) : undefined;
+}
 
 export function reduceLiveMessageBlocks(
   current: readonly MessageBlock[],
   update: LiveMessageUpdate,
 ): MessageBlock[] {
+  if (update.type === "tool_done") return settleLiveToolCall(current, update.outcome);
   // A reset drops the text streamed so far (it will not be in the reply) and keeps the steps,
   // including tools still waiting on that text to finish its sentence.
   let blocks = current;

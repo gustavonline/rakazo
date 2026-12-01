@@ -12,6 +12,8 @@ import {
   humanizeToolName,
   isRunTerminalEvent,
   liveActivityLine,
+  liveWorkingStep,
+  liveWorkingStepOf,
   normalizeResponseStreamingPreference,
   noteLastToolStep,
   projectMessages,
@@ -456,6 +458,58 @@ describe("projectMessages", () => {
         { label: "Slack find channels", count: 1 },
       ],
     });
+  });
+
+  it("settles live steps as their calls finish, so the run reads as reviewing the result", () => {
+    const base = { threadId: "t1", runId: "r1", createdAt: "2026-01-01T00:00:00.000Z" };
+    const called = (seq: number, name: string) => ({
+      ...base,
+      id: `c${seq}`,
+      seq,
+      type: "agent.tool.called",
+      payload: { name },
+    });
+    const done = (seq: number, name: string, outcome: string) => ({
+      ...base,
+      id: `d${seq}`,
+      seq,
+      type: "agent.tool.completed",
+      payload: { name, outcome },
+    });
+    const working = projectMessages([called(0, "web_search"), called(1, "web_fetch")]);
+    expect(liveWorkingStep(working[0]?.blocks ?? [])).toEqual({ kind: "step", label: "Web fetch" });
+
+    const oneDone = projectMessages([
+      called(0, "web_search"),
+      called(1, "web_fetch"),
+      done(2, "web_search", "succeeded"),
+    ]);
+    expect(liveWorkingStep(oneDone[0]?.blocks ?? [])).toEqual({ kind: "step", label: "Web fetch" });
+
+    const allDone = projectMessages([
+      called(0, "web_search"),
+      called(1, "web_fetch"),
+      done(2, "web_search", "succeeded"),
+      done(3, "web_fetch", "error"),
+    ]);
+    expect(allDone[0]?.blocks).toEqual([
+      {
+        kind: "steps",
+        steps: [
+          { label: "Web search", count: 1, outcomes: { succeeded: 1 } },
+          { label: "Web fetch", count: 1, outcomes: { failed: 1 } },
+        ],
+      },
+    ]);
+    expect(liveWorkingStep(allDone[0]?.blocks ?? [])).toEqual({ kind: "reviewing" });
+    expect(liveWorkingStepOf([{ id: "progress:r1", blocks: allDone[0]?.blocks ?? [] }])).toEqual({
+      kind: "reviewing",
+    });
+
+    // A question's call is not a step, so its completion settles nothing.
+    const asked = projectMessages([called(0, "web_search"), done(1, "ask_user", "paused")]);
+    expect(liveWorkingStep(asked[0]?.blocks ?? [])).toEqual({ kind: "step", label: "Web search" });
+    expect(liveWorkingStep([])).toBeUndefined();
   });
 
   it("holds a tool call that lands mid-sentence until the sentence completes", () => {

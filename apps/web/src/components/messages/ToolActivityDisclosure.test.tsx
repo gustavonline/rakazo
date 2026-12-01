@@ -96,6 +96,16 @@ describe("ToolActivityDisclosure", () => {
     expect(markup({ live: true, stepCount: 2 })).toMatch(OPEN_TRIGGER);
   });
 
+  it("stays closed while working when the bot has Natural replies on", () => {
+    const html = renderToStaticMarkup(
+      <ToolActivityDisclosure live stepCount={2} collapsed>
+        <ToolSteps steps={stepsOf(2)} />
+      </ToolActivityDisclosure>,
+    );
+    expect(html).not.toMatch(OPEN_TRIGGER);
+    expect(visibleText(html)).toContain("Working… 2 tools");
+  });
+
   it("is collapsed once done and expands to the tool rows", () => {
     const html = markup({ live: false, stepCount: 2 });
     expect(html).toContain('aria-expanded="false"');

@@ -9,6 +9,7 @@ import {
   showsAsLiveStep,
   stopsRunHelpers,
   subagentBlockFromPayload,
+  toolDoneUpdate,
 } from "../messages/events.js";
 import { mergeThreadHistory, upsertMessageById } from "../messages/message-pages.js";
 import { payloadAuthor, replyMetadata } from "../messages/message-replies.js";
@@ -330,7 +331,20 @@ function reduce(prev: LiveThreadSnapshot, event: ThreadSnapshotEvent): LiveThrea
       messages: [...remaining, liveRow(prev, event, liveId, blocks)],
     };
   }
-  if (event.type === "agent.tool.completed") return advanced();
+  if (event.type === "agent.tool.completed") {
+    if (!showsAsLiveStep(payload.name)) return advanced();
+    const liveId = progressMessageId(event);
+    const live = prev.messages.find((message) => message.id === liveId);
+    if (!live) return advanced();
+    const blocks = reduceLiveMessageBlocks(live.blocks, toolDoneUpdate(payload));
+    return {
+      ...prev,
+      cursor,
+      messages: prev.messages.map((message) =>
+        message.id === liveId ? { ...message, blocks } : message,
+      ),
+    };
+  }
   if (event.type === "thread.subagent") {
     const block = subagentBlockFromPayload(payload);
     const next = liveRow(prev, event, `subagent:${block.agentId}`, [block]);

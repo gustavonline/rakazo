@@ -70,6 +70,14 @@ export function useTranscriptView({
     },
     [bots, transcriptMembers],
   );
+  // Natural replies is a bot setting the chat member list does not carry, so only the bot list
+  // can say it is on.
+  const plainStepsBot = useCallback(
+    (botId: string | undefined) =>
+      botId !== undefined &&
+      bots.find((candidate) => candidate.id === botId)?.turnAcknowledgement === true,
+    [bots],
+  );
   const workingBots: GroupAvatarMember[] = workingRuns.map((run) => {
     const bot = resolveBot(run.botId);
     return {
@@ -125,6 +133,8 @@ export function useTranscriptView({
       workingBots,
       workingRoutine: workingRoutineName(workingRuns),
       workingSince: workingSince(workingRuns),
+      workingPlain: workingRuns.length > 0 && workingRuns.every((run) => plainStepsBot(run.botId)),
+      plainStepsBot,
       waitingBots,
       steering: activeSnapshot?.steering,
       memberName: resolveMemberName,
