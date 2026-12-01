@@ -52,6 +52,7 @@ export function ResizableSidePanel({
   onOverlays,
   onEscape,
   sizing = DEFAULT_SIZING,
+  fullView = false,
 }: {
   open: boolean;
   panel: string;
@@ -63,6 +64,8 @@ export function ResizableSidePanel({
   onEscape?: () => void;
   /** A panel that keeps its own width, such as the side panel lab's computer. */
   sizing?: SidePanelSizing;
+  /** Covers the whole chat area, as Codex's and T3 Code's full view; the sidebar stays. */
+  fullView?: boolean;
   children: ReactNode;
 }) {
   const reservedLeadingPx = useBotsSidebarWidth();
@@ -120,7 +123,8 @@ export function ResizableSidePanel({
     event.preventDefault();
     onEscape();
   });
-  const covering = open && overlay && chatWidth - panelWidth < MAX_VISIBLE_CHAT_WIDTH;
+  const full = open && fullView;
+  const covering = full || (open && overlay && chatWidth - panelWidth < MAX_VISIBLE_CHAT_WIDTH);
   useEffect(() => {
     if (!covering) return;
     const focused = document.activeElement;
@@ -132,7 +136,7 @@ export function ResizableSidePanel({
     onCoversChat?.(covering);
     return () => onCoversChat?.(false);
   }, [covering, onCoversChat]);
-  const overlays = open && overlay;
+  const overlays = open && (overlay || full);
   useEffect(() => {
     onOverlays?.(overlays);
     return () => onOverlays?.(false);
@@ -162,10 +166,11 @@ export function ResizableSidePanel({
       data-testid="side-panel"
       data-panel={panel}
       data-overlay={overlay || undefined}
-      style={{ "--panel-width": `${width}px` } as CSSProperties}
-      className={`absolute inset-y-0 end-0 z-20 flex min-h-0 shrink-0 flex-col overflow-hidden bg-background focus:outline-none ${overlay ? "md:absolute" : "md:relative"} ${dragging ? "" : "transition-[width] duration-150 ease-out motion-reduce:transition-none"} ${open ? "w-full max-w-[384px] border-s border-sidebar-border md:w-(--panel-width) md:max-w-none" : "pointer-events-none w-0"}`}
+      data-full-view={full || undefined}
+      style={{ "--panel-width": `${full ? chatWidth : width}px` } as CSSProperties}
+      className={`absolute inset-y-0 end-0 z-20 flex min-h-0 shrink-0 flex-col overflow-hidden bg-background focus:outline-none ${overlay || full ? "md:absolute" : "md:relative"} ${dragging ? "" : "transition-[width] duration-150 ease-out motion-reduce:transition-none"} ${full ? "w-full md:w-(--panel-width)" : open ? "w-full max-w-[384px] border-s border-sidebar-border md:w-(--panel-width) md:max-w-none" : "pointer-events-none w-0"}`}
     >
-      {open ? (
+      {open && !full ? (
         <hr
           tabIndex={0}
           aria-label={t`Resize panel`}

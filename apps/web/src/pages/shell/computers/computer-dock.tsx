@@ -6,7 +6,11 @@ import type { createSpaceRpc } from "../../../lib/query/rpc";
 import { useEventListener } from "../../../lib/use-event-listener";
 import { isComposingKey } from "../shell-shortcuts";
 import type { ScreenComment } from "./computer-side-panel";
-import { ComputerSidePanel, screenCommentFiles } from "./computer-side-panel";
+import {
+  ComputerSidePanel,
+  ComputerSidePanelBody,
+  screenCommentFiles,
+} from "./computer-side-panel";
 import { useBrowserState, useSharedScreen } from "./use-shared-screen";
 
 /**
@@ -21,9 +25,12 @@ export function ComputerDock({
   onClose,
   onCoversChat,
   onOverlays,
+  embedded = false,
 }: {
   rpc: ReturnType<typeof createSpaceRpc>;
   bot: Bot;
+  /** Only the computer, for a tab of the side panel, which brings its own frame and close. */
+  embedded?: boolean;
   /** The shell's computer controls: the same screen state the full-screen view uses. */
   controls: {
     screenProps: {
@@ -57,10 +64,12 @@ export function ComputerDock({
     botId: bot.id,
     enabled: screen.computer?.state === "running" && Boolean(screen.embeddedScreenUrl),
   });
+  const Panel = embedded ? ComputerSidePanelBody : ComputerSidePanel;
   return (
-    <ComputerSidePanel
+    <Panel
       bot={bot}
       {...screen}
+      showClose={!embedded}
       hasControl={hasControl}
       browser={browser}
       panelReady={panelReady}
@@ -85,24 +94,23 @@ export function ComputerDock({
 }
 
 /**
- * Whether the computer docks beside the chat (side panel lab) instead of covering it. Phones keep
- * the full-screen view, and so does teaching, whose recording chrome lives there. Lab off, it
+ * Whether the computer docks beside the chat (side panel lab) instead of covering it. It docks at
+ * every window width, as in Codex and T3 Code: a narrow window shows the panel over the chat or in
+ * full view. Teaching keeps the full-screen view, whose recording chrome lives there. Lab off, it
  * never docks, and every computer view stays as it was.
  */
 export function docksBesideChat(
   labs: readonly string[] | null | undefined,
-  mobile: boolean,
   recording: boolean,
 ): boolean {
-  return computerDocksBesideChat({ labs, mobile, recording });
+  return computerDocksBesideChat({ labs, recording });
 }
 
 export function computerDocksBesideChat(input: {
   labs: readonly string[] | null | undefined;
-  mobile: boolean;
   recording: boolean;
 }): boolean {
-  return hasLab(input.labs, "side-panel") && !input.mobile && !input.recording;
+  return hasLab(input.labs, "side-panel") && !input.recording;
 }
 
 /** Tools that use the bot's screen or browser; the panel opens when the bot starts one. */
@@ -198,18 +206,22 @@ export function useDockedComputerToggle(input: {
   setComputerOpen: (open: boolean) => void;
   openComputer: (botId: string) => unknown;
   autoOpen: { current: ComputerAutoOpenState };
+  /** The tabbed side panel, which the header and mod+shift+j open and close instead. */
+  panel?: { open: boolean; toggle: () => void };
 }) {
-  const { docked, botId, computerOpen, setComputerOpen, openComputer } = input;
+  const { docked, botId, computerOpen, setComputerOpen, openComputer, panel } = input;
   input.autoOpen.current = {
     enabled: docked,
     activeBotId: botId,
     computerOpen,
     open: (id) => void openComputer(id),
   };
-  const toggle = () => {
-    if (computerOpen) setComputerOpen(false);
-    else if (botId) void openComputer(botId);
-  };
+  const toggle = panel
+    ? panel.toggle
+    : () => {
+        if (computerOpen) setComputerOpen(false);
+        else if (botId) void openComputer(botId);
+      };
   useComputerToggleShortcut(docked && Boolean(botId), toggle);
-  return docked ? { open: computerOpen, onToggle: toggle } : undefined;
+  return docked ? { open: panel ? panel.open : computerOpen, onToggle: toggle } : undefined;
 }

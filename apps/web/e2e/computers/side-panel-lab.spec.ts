@@ -47,6 +47,8 @@ test("lab on: the bot's computer docks beside the chat, held in shared control",
   await button.click();
   const panel = page.getByTestId("computer-side-panel");
   await expect(panel).toBeVisible();
+  // The tabbed panel opens on its Computer tab the first time.
+  await expect(page.getByTestId("workspace-tab-computer")).toBeVisible();
   await expect(page.getByTestId("computer-side-panel-bar")).toBeVisible();
   await expect(page.getByTestId("computer-side-panel-screen")).toBeVisible();
   // The chat stays where it is; the full-window overlay does not open.

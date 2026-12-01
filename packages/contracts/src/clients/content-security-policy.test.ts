@@ -40,7 +40,21 @@ describe("app content security policy", () => {
 
   it("talks only to its own origin, which hosts the API, RPC, monitoring tunnel and screen proxy", () => {
     expect(policy.get("connect-src")).toEqual(["'self'"]);
-    expect(policy.get("frame-src")).toEqual(["'self'", "blob:"]);
+    expect(policy.get("frame-src")).toEqual([
+      "'self'",
+      "blob:",
+      "https:",
+      "http://localhost:*",
+      "http://127.0.0.1:*",
+    ]);
+  });
+
+  it("frames web pages only for the side panel's Web tab: https, or a preview on this machine", () => {
+    const frames = policy.get("frame-src") ?? [];
+    expect(frames).not.toContain("http:");
+    expect(frames).not.toContain("*");
+    expect(frames).not.toContain("data:");
+    expect(policy.get("frame-ancestors")).toEqual(["'none'"]);
   });
 
   it("reports violations to the same-origin API endpoint with both mechanisms", () => {

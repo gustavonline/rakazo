@@ -2,7 +2,7 @@ import { useLingui } from "@lingui/react/macro";
 import type { Bot, Group, ThreadSnapshot } from "@rakazo/contracts";
 import { MEETING_CALENDAR_RETURN_PARAM } from "@rakazo/contracts";
 import { BotAvatar, Button, GroupAvatar } from "@rakazo/ui-web";
-import { Gift, Menu, Monitor, Phone, Video } from "lucide-react";
+import { Gift, Menu, PanelRight, Phone, Video } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useBilling } from "../../../components/billing/SubscriptionGate";
@@ -122,17 +122,17 @@ export function ChatHeader({
           <MeetingsControl key={active.id} botId={active.id} />
         ) : null}
         {sidePanel && active && !inGroup ? (
-          <IconTooltip label={t`Computer`}>
+          <IconTooltip label={t`Side panel`}>
             <Button
               variant="floating"
               size="icon-lg"
               data-testid="side-panel-button"
-              aria-label={t`Computer`}
+              aria-label={t`Side panel`}
               aria-pressed={sidePanel.open}
               onClick={sidePanel.onToggle}
-              className="app-no-drag max-md:hidden"
+              className="app-no-drag"
             >
-              <Monitor strokeWidth={1.75} className="size-4.5" />
+              <PanelRight strokeWidth={1.75} className="size-4.5" />
             </Button>
           </IconTooltip>
         ) : null}

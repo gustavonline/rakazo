@@ -40,8 +40,9 @@ const APP_DIRECTIVES: Record<string, string[]> = {
   // Voice replies and video attachments play from object URLs.
   "media-src": ["'self'", "blob:"],
   "connect-src": ["'self'"],
-  // The /novnc screen proxy, the HTML viewer shell and PDF object URLs.
-  "frame-src": ["'self'", "blob:"],
+  // The /novnc screen proxy, the HTML viewer shell and PDF object URLs, plus the side panel's Web
+  // tab: any https page, or a preview on this machine. A site that refuses framing still refuses.
+  "frame-src": ["'self'", "blob:", "https:", "http://localhost:*", "http://127.0.0.1:*"],
   "object-src": ["'none'"],
   "base-uri": ["'self'"],
   "form-action": ["'self'"],

@@ -90,6 +90,8 @@ import { useShellShortcutActions } from "./shell/use-shell-shortcut-actions";
 import { useShellStatus } from "./shell/use-shell-status";
 import { useSpaceActions } from "./shell/use-space-actions";
 import { useOpenSpaceChat } from "./shell/use-space-switch";
+import { useWorkspacePanel } from "./shell/workspace/use-workspace-panel";
+import { WorkspaceSidePanel } from "./shell/workspace/workspace-side-panel";
 
 export function ShellPage() {
   // Reset the Space's shell while keeping the scroll position of the shared roster.
@@ -325,7 +327,7 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
       : (queryClient.getQueryData(queries.skills.list.queryKey({ input: { botId: active.id } })) ??
         []);
   const recordingSkill = activeTaughtSkills.find((skill) => skill.status === "recording") ?? null;
-  const docked = dock.docksBesideChat(bootstrapMe?.labs, isMobileSidebar, Boolean(recordingSkill));
+  const docked = dock.docksBesideChat(bootstrapMe?.labs, Boolean(recordingSkill));
   const computerCoversChat = computerOpen && !docked;
   const modelShortcuts = useComposerModelShortcuts({
     botId: inGroup ? undefined : active?.id,
@@ -464,6 +466,13 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
     sharedControl: docked,
   });
   const { computerBot, openComputer } = computerControls;
+  const workspace = useWorkspacePanel({
+    enabled: docked && !inGroup,
+    botId: active?.id,
+    computerOpen,
+    setComputerOpen,
+    openComputer,
+  });
   const sidePanel = dock.useDockedComputerToggle({
     docked: docked && !inGroup,
     botId: active?.id,
@@ -471,6 +480,7 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
     setComputerOpen,
     openComputer,
     autoOpen: computerAutoOpen,
+    panel: workspace,
   });
   const composer = useComposerActions({
     rpc,
@@ -834,7 +844,7 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
         onAnswered={(botId) => navigate(`/app/${botId}`)}
       />
 
-      {docked && computerOpen && computerBot ? (
+      {docked && inGroup && computerOpen && computerBot ? (
         <dock.ComputerDock
           rpc={rpc}
           bot={computerBot}
@@ -848,9 +858,33 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
           onOverlays={setPanelOverlays}
         />
       ) : null}
+      {workspace.open && active ? (
+        <WorkspaceSidePanel
+          botId={active.id}
+          botName={active.name}
+          panel={workspace}
+          computer={
+            computerOpen && computerBot?.id === active.id ? (
+              <dock.ComputerDock
+                embedded
+                rpc={rpc}
+                bot={computerBot}
+                controls={computerControls}
+                onComment={(files) => {
+                  composer.onAttachmentPick(files);
+                  focusComposer();
+                }}
+                onClose={() => setComputerOpen(false)}
+              />
+            ) : null
+          }
+          onCoversChat={setPanelCoversChat}
+          onOverlays={setPanelOverlays}
+        />
+      ) : null}
       <ShellSidePanel
         rpc={rpc}
-        panel={docked && computerOpen ? null : panel}
+        panel={workspace.open || (docked && inGroup && computerOpen) ? null : panel}
         setPanel={setPanel}
         active={active}
         activeGroup={activeGroup}

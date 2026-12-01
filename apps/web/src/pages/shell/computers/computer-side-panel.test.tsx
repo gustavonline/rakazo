@@ -336,25 +336,14 @@ describe("auto-open", () => {
 });
 
 describe("lab on vs lab off", () => {
-  it("docks only with the lab on, on a wide screen, outside teaching", async () => {
+  it("docks with the lab on at every window width, outside teaching", async () => {
     const { computerDocksBesideChat } = await import("./computer-dock");
-    expect(computerDocksBesideChat({ labs: ["side-panel"], mobile: false, recording: false })).toBe(
-      true,
-    );
+    expect(computerDocksBesideChat({ labs: ["side-panel"], recording: false })).toBe(true);
     // Lab off: the full-screen view and small preview stay exactly as they are.
-    expect(computerDocksBesideChat({ labs: [], mobile: false, recording: false })).toBe(false);
-    expect(computerDocksBesideChat({ labs: ["board"], mobile: false, recording: false })).toBe(
-      false,
-    );
-    expect(computerDocksBesideChat({ labs: undefined, mobile: false, recording: false })).toBe(
-      false,
-    );
-    // Phones and teaching keep the full-screen view.
-    expect(computerDocksBesideChat({ labs: ["side-panel"], mobile: true, recording: false })).toBe(
-      false,
-    );
-    expect(computerDocksBesideChat({ labs: ["side-panel"], mobile: false, recording: true })).toBe(
-      false,
-    );
+    expect(computerDocksBesideChat({ labs: [], recording: false })).toBe(false);
+    expect(computerDocksBesideChat({ labs: ["board"], recording: false })).toBe(false);
+    expect(computerDocksBesideChat({ labs: undefined, recording: false })).toBe(false);
+    // Teaching keeps the full-screen view, whose recording chrome lives there.
+    expect(computerDocksBesideChat({ labs: ["side-panel"], recording: true })).toBe(false);
   });
 });

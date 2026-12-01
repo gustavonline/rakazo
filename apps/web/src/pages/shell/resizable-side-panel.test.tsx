@@ -14,7 +14,7 @@ let root: Root;
 
 let overlays: boolean[];
 
-function Shell({ open }: { open: boolean }) {
+function Shell({ open, fullView = false }: { open: boolean; fullView?: boolean }) {
   const [covered, setCovered] = useState(false);
   return (
     <>
@@ -24,6 +24,7 @@ function Shell({ open }: { open: boolean }) {
       <ResizableSidePanel
         open={open}
         panel="settings"
+        fullView={fullView}
         onCoversChat={setCovered}
         onOverlays={(value) => overlays.push(value)}
       >
@@ -33,10 +34,10 @@ function Shell({ open }: { open: boolean }) {
   );
 }
 
-function show(open: boolean, width: number) {
+function show(open: boolean, width: number, fullView = false) {
   window.innerWidth = width;
   act(() => {
-    root.render(<Shell open={open} />);
+    root.render(<Shell open={open} fullView={fullView} />);
   });
   return host.querySelector<HTMLElement>('[data-space-switch="main"]')!;
 }
@@ -236,5 +237,19 @@ describe("ResizableSidePanel keyboard", () => {
     byId("elsewhere").focus();
     pressEscape(byId("elsewhere"));
     expect(panelOpen()).toBe(true);
+  });
+
+  it("covers the whole chat area in full view, leaves out the resize handle, and gives it back", () => {
+    sidebarWidth = 240;
+    expect(show(true, 1440).hasAttribute("inert")).toBe(false);
+    const main = show(true, 1440, true);
+    const panel = host.querySelector<HTMLElement>('[data-testid="side-panel"]')!;
+    expect(main.hasAttribute("inert")).toBe(true);
+    expect(panel.dataset.fullView).toBe("true");
+    expect(panel.style.getPropertyValue("--panel-width")).toBe(`${1440 - 240}px`);
+    expect(panel.querySelector("hr")).toBeNull();
+    expect(overlays.at(-1)).toBe(true);
+    expect(show(true, 1440).hasAttribute("inert")).toBe(false);
+    expect(host.querySelector("hr")).not.toBeNull();
   });
 });

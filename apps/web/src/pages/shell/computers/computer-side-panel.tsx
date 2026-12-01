@@ -63,6 +63,8 @@ type ComputerSidePanelProps = {
   onFrame: (frame: HTMLIFrameElement | null) => void;
   onCoversChat?: (covers: boolean) => void;
   onOverlays?: (overlays: boolean) => void;
+  /** Its own close button; left out inside the tabbed panel, whose tab and bar close it. */
+  showClose?: boolean;
 };
 
 export function ComputerSidePanel(props: ComputerSidePanelProps) {
@@ -98,6 +100,7 @@ export function ComputerSidePanelBody({
   onStart,
   onClose,
   onFrame,
+  showClose = true,
 }: ComputerSidePanelProps) {
   const front = browser?.available ? browser.tabs[0] : undefined;
   const canDrive = hasControl && panelReady;
@@ -214,15 +217,17 @@ export function ComputerSidePanelBody({
         >
           <ExternalLink size={14} aria-hidden />
         </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          data-computer-close=""
-          aria-label={t`Close computer`}
-          onClick={onClose}
-        >
-          <X size={15} aria-hidden />
-        </Button>
+        {showClose ? (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            data-computer-close=""
+            aria-label={t`Close computer`}
+            onClick={onClose}
+          >
+            <X size={15} aria-hidden />
+          </Button>
+        ) : null}
       </div>
       <div className="relative min-h-0 flex-1 bg-background">
         {runsOnUserMachine(computer) ? (
