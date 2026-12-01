@@ -14,10 +14,10 @@ import {
   sendUserMessage,
   THREAD_LOCK_TRANSACTION_OPTIONS,
 } from "@rakazo/db";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { threadSnapshot } from "./thread-snapshot.js";
 import { cancelThreadRuns } from "./thread-stop.js";
-import { resolveThreadTarget } from "./thread-target.js";
+import { resolveThreadTarget, sendThreadMessage } from "./thread-target.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 const enabled = process.env.VERIFY_DATABASE === "1" && Boolean(databaseUrl);
@@ -165,5 +165,119 @@ describe.skipIf(!enabled)("steering receipts (PostgreSQL)", () => {
     // The read message leaves with its stopped run; nothing stays queued.
     expect(messageSteeringState(live?.steering, first.messageId)).toBeUndefined();
     expect((await snapshot()).steering).toEqual([]);
+  }, 30_000);
+
+  /** A bot chat with one working run, and a live copy of its snapshot fed by its events. */
+  async function busyChat() {
+    const target = await runAsTenant(actor, () => resolveThreadTarget(prisma, actor, { botId }));
+    if (target.kind !== "bot") throw new Error("expected a bot chat");
+    const scope = { spaceId, userId, botId, threadId: target.threadId };
+    await system.run.updateMany({
+      where: { threadId: target.threadId, status: { in: ["queued", "running", "waiting_input"] } },
+      data: { status: "cancelled" },
+    });
+    await system.steeringMessage.deleteMany({ where: { botId } });
+    const task = await system.task.create({
+      data: { ...scope, prompt: "Compare the sample prices", status: "running" },
+    });
+    const run = await system.run.create({
+      data: {
+        ...scope,
+        taskId: task.id,
+        status: "running",
+        trigger: "user",
+        leaseOwner: "worker-1",
+        leaseFence: 1,
+        startedAt: new Date(),
+      },
+    });
+    const snapshot = (viewer = userId) =>
+      runAsTenant(actor, () => threadSnapshot({ prisma }, target, viewer));
+    let live: ThreadSnapshot | null = await snapshot();
+    const follow = async () => {
+      const events = await runAsSystem("read events", () =>
+        eventsAfter(prisma, target.threadId, live?.cursor ?? -1),
+      );
+      for (const event of events)
+        live = reduceThreadSnapshot(live, {
+          type: event.type,
+          seq: event.seq,
+          threadId: event.threadId,
+          botId: event.botId,
+          runId: event.runId ?? undefined,
+          createdAt: event.createdAt.toISOString(),
+          payload: event.payload as Record<string, unknown>,
+        });
+      return events;
+    };
+    const sandbox = {
+      execute: vi.fn(async function* () {
+        yield { type: "exit", code: 0 };
+      }),
+      releaseScreen: vi.fn().mockResolvedValue(undefined),
+    };
+    // The web composer's path, not the connected-chat one.
+    const type = (text: string) =>
+      runAsTenant(actor, () =>
+        sendThreadMessage(
+          {
+            prisma,
+            sandbox: sandbox as never,
+            events: { notify: vi.fn().mockResolvedValue(undefined) } as never,
+            jobs: { enqueue: vi.fn().mockResolvedValue(undefined) } as never,
+          },
+          actor,
+          target,
+          { text, clientNonce: randomUUID() },
+        ),
+      );
+    const messageAt = async (seq: number) =>
+      (await system.message.findFirstOrThrow({ where: { threadId: target.threadId, seq } })).id;
+    return { target, run, snapshot, follow, type, messageAt, live: () => live };
+  }
+
+  it("marks a message typed in the app queued live, and never the stop message itself", async () => {
+    const chat = await busyChat();
+    const typed = await chat.messageAt((await chat.type("Also check the shipping cost")).seq);
+    await chat.follow();
+    expect(messageSteeringState(chat.live()?.steering, typed)).toBe("queued");
+    expect((await chat.snapshot()).steering).toEqual([
+      { messageId: typed, botId, state: "queued" },
+    ]);
+    // Another viewer of the chat sees the same label as the live events give everyone.
+    expect((await chat.snapshot(`other-${randomUUID()}`)).steering).toEqual([
+      { messageId: typed, botId, state: "queued" },
+    ]);
+
+    const stop = await chat.messageAt((await chat.type("stop")).seq);
+    const events = await chat.follow();
+    expect(
+      events
+        .filter((event) => event.type === "run.steering.released")
+        .map((event) => event.payload),
+    ).toEqual([{ messageIds: [typed], dropped: true }]);
+    expect(messageSteeringState(chat.live()?.steering, typed)).toBe("stopped");
+    expect(messageSteeringState(chat.live()?.steering, stop)).toBeUndefined();
+  }, 30_000);
+
+  it("stops showing Read once the run that read a message ended without answering it", async () => {
+    const chat = await busyChat();
+    const typed = await chat.messageAt((await chat.type("And the delivery time")).seq);
+    await runAsSystem("claim", () =>
+      claimSteering(prisma, {
+        threadId: chat.target.threadId,
+        botId,
+        runId: chat.run.id,
+        leaseOwner: "worker-1",
+        leaseFence: 1,
+        seenIds: [],
+      }),
+    );
+    expect((await chat.snapshot()).steering).toEqual([
+      { messageId: typed, botId, state: "read", runId: chat.run.id },
+    ]);
+    // A failed run can leave a read row behind; it no longer reads as "Read" after a reload.
+    await system.run.update({ where: { id: chat.run.id }, data: { status: "failed" } });
+    expect((await chat.snapshot()).steering).toEqual([]);
   }, 30_000);
 });

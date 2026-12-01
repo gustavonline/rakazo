@@ -64,7 +64,11 @@ export function cancelThreadRuns(
   target:
     | { kind: "bot"; botId: string; threadId: string }
     | { kind: "group"; memberBotIds: string[]; threadId: string },
-  note?: { botId: string },
+  /**
+   * Says so in the chat. `messageId` is the message that asked to stop: it ends the work rather
+   * than waiting for it, so it is not reported as a message the stop dropped unread.
+   */
+  note?: { botId: string; messageId?: string },
   helperMessageId?: string,
 ) {
   // Background helpers this chat started work in threads of their own.
@@ -104,7 +108,11 @@ export function cancelThreadRuns(
       };
       // No run read these, so the chat stops showing them as queued.
       const unread = await tx.steeringMessage.findMany({
-        where: { ...where, claimedAt: null },
+        where: {
+          ...where,
+          claimedAt: null,
+          ...(note?.messageId ? { messageId: { not: note.messageId } } : {}),
+        },
         select: { botId: true, messageId: true },
         orderBy: { messageId: "asc" },
       });

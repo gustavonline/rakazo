@@ -812,10 +812,16 @@ export async function sendThreadMessage(
               replyToMessageId,
               replyQuote,
               replyPreview,
+              // Held for the busy bot until one of its runs reads it. A stop message is not held:
+              // it ends the work in this transaction.
+              ...(stopping ? {} : { queued: true }),
             },
           });
           if (stopping) {
-            const stop = await cancelThreadRuns(actor, target, { botId: target.botId })(tx);
+            const stop = await cancelThreadRuns(actor, target, {
+              botId: target.botId,
+              messageId: message.id,
+            })(tx);
             return { message, runs: [active], routineRuns, eventSeq: event.seq, stop };
           }
           return { message, runs: [active], routineRuns, eventSeq: event.seq };
@@ -994,7 +1000,7 @@ export async function sendThreadMessage(
         const stop = await cancelThreadRuns(
           actor,
           { ...target, memberBotIds },
-          { botId: working.botId },
+          { botId: working.botId, messageId: message.id },
         )(tx);
         return { message, runs: [working], routineRuns, eventSeq: event.seq, stop };
       }
@@ -1044,6 +1050,8 @@ export async function sendThreadMessage(
         userId: string;
         trigger?: string | null;
       }> = [];
+      // The members holding this message for a busy run, so the chat marks it queued for each.
+      const queuedBotIds: string[] = [];
       for (const botId of targetBotIds) {
         const answered = answeredByBotId.get(botId);
         if (answered) {
@@ -1077,6 +1085,7 @@ export async function sendThreadMessage(
               runId: steersMessageFrom(active, actor) ? active.id : null,
             },
           });
+          queuedBotIds.push(botId);
           runs.push(active);
           continue;
         }
@@ -1145,6 +1154,7 @@ export async function sendThreadMessage(
           replyToMessageId,
           replyQuote,
           replyPreview,
+          ...(queuedBotIds.length ? { queued: true, queuedBotIds } : {}),
         },
       });
       return { message, runs, routineRuns, eventSeq: event.seq };

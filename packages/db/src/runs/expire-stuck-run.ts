@@ -13,7 +13,11 @@ import {
   transientRunEventsWhere,
 } from "../threads/events.js";
 import { createThreadMessageInTransaction } from "../threads/messages.js";
-import { createPendingSteeringRun, discardAnsweredSteering } from "../threads/thread-steering.js";
+import {
+  announceReleasedSteering,
+  createPendingSteeringRun,
+  discardAnsweredSteering,
+} from "../threads/thread-steering.js";
 import { settleReleasedTakeoverCardsInTransaction } from "../threads/thread-takeover.js";
 import { clearEndedRunState } from "./run-secrets.js";
 
@@ -144,16 +148,23 @@ export async function expireStuckRun(
   });
   await expireComputerExecutionLeases(tx, { runId: input.runId });
   await discardAnsweredSteering(tx, { threadId: run.threadId, runId: input.runId });
+  const reread = await tx.steeringMessage.findMany({
+    where: { runId: input.runId, claimedAt: { not: null } },
+    select: { botId: true, messageId: true },
+    orderBy: { messageId: "asc" },
+  });
   await tx.steeringMessage.updateMany({
     where: { runId: input.runId },
     data: { runId: null, claimedAt: null },
   });
+  // Messages it read but never answered are queued again, live as after a reload.
+  const releasedSeq = await announceReleasedSteering(tx, run, reread);
   const continuationRunId = await createPendingSteeringRun(tx, {
     spaceId: run.spaceId,
     threadId: run.threadId,
     botId: run.botId,
   });
-  return { seq: cancelledEvent.seq, continuationRunId };
+  return { seq: releasedSeq ?? cancelledEvent.seq, continuationRunId };
 }
 
 /**

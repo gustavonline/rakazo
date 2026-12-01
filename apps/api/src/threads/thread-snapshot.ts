@@ -266,8 +266,10 @@ export async function threadSnapshot(
 }
 
 /**
- * The viewer's messages a busy bot still holds: read once a run took one up, queued until then.
- * Rows go once their run answers them, so this stays as small as the open work.
+ * Messages a busy bot still holds in this chat: read while the run that took one up is still
+ * working on it, queued until a run does. Every holder's, not only the viewer's: the messages are
+ * in the chat the viewer sees, and the live events label them the same way. Rows go once their run
+ * answers them, so this stays as small as the open work.
  */
 async function steeringReceipts(
   tx: Prisma.TransactionClient,
@@ -277,15 +279,28 @@ async function steeringReceipts(
 ): Promise<SteeringReceipt[]> {
   if (!viewerId || botIds.length === 0) return [];
   const rows = await tx.steeringMessage.findMany({
-    where: { userId: viewerId, botId: { in: [...botIds] }, message: { threadId } },
-    select: { messageId: true, botId: true, runId: true, claimedAt: true },
+    where: { botId: { in: [...botIds] }, message: { threadId } },
+    select: {
+      messageId: true,
+      botId: true,
+      runId: true,
+      claimedAt: true,
+      run: { select: { status: true } },
+    },
     orderBy: [{ message: { seq: "asc" } }, { id: "asc" }],
   });
-  return rows.map((row) =>
-    row.claimedAt && row.runId
-      ? { messageId: row.messageId, botId: row.botId, state: "read", runId: row.runId }
-      : { messageId: row.messageId, botId: row.botId, state: "queued" },
-  );
+  const receipts: SteeringReceipt[] = [];
+  for (const row of rows) {
+    if (!row.claimedAt || !row.runId) {
+      receipts.push({ messageId: row.messageId, botId: row.botId, state: "queued" });
+      continue;
+    }
+    // A read message whose run ended without answering it is no longer "Read": the live chat
+    // drops the label when that run ends, and a failed run leaves such rows behind.
+    if (!row.run || !ACTIVE_RUN_STATUSES.some((status) => status === row.run?.status)) continue;
+    receipts.push({ messageId: row.messageId, botId: row.botId, state: "read", runId: row.runId });
+  }
+  return receipts;
 }
 
 /** Keep waiting asks and takeovers in the group headline ahead of newer busy runs. */

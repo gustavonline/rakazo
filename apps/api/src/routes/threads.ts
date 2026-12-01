@@ -422,7 +422,14 @@ export function threadsRoutes(ctx: RouterContext) {
             botId,
             type: "thread.message.created",
             runId: run?.id ?? ownRunId ?? undefined,
-            payload: { messageId: message.id, role: "user", blocks, author },
+            payload: {
+              messageId: message.id,
+              role: "user",
+              blocks,
+              author,
+              // Held for the busy bot until one of its runs reads it.
+              ...(active ? { queued: true } : {}),
+            },
           });
           await touchGroupUpdatedAt(tx, target.groupId);
           return { runId: run?.id, eventSeq: event.seq, message };

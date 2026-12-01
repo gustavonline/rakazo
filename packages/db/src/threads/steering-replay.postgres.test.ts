@@ -471,6 +471,74 @@ describePostgres("steering after a run ends without completing (PostgreSQL)", ()
     expect(expired).toMatchObject({ continuationRunId: null });
   });
 
+  /** The run.steering.released events after a seq, as the chat receives them. */
+  async function releasedAfter(seq: number) {
+    const events = await system.event.findMany({
+      where: { threadId, seq: { gt: seq }, type: { in: ["run.steering.released", "run.failed"] } },
+      orderBy: { seq: "asc" },
+    });
+    return events.map((event) => ({ type: event.type, payload: event.payload }));
+  }
+
+  it("tells the chat a message a failed run read but never answered is queued again", async () => {
+    await system.steeringMessage.deleteMany({ where: { botId } });
+    const fixture = await runSteeredByMessage("running");
+    const [row] = await system.steeringMessage.findMany({ where: { runId: fixture.run.id } });
+    const before = await system.event.findFirstOrThrow({
+      where: { threadId },
+      orderBy: { seq: "desc" },
+    });
+
+    await failRun(fixture);
+
+    // Released before run.failed, so a live chat turns "Read" back into "Queued" for it.
+    expect(await releasedAfter(before.seq)).toEqual([
+      { type: "run.steering.released", payload: { messageIds: [row?.messageId] } },
+      { type: "run.failed", payload: expect.objectContaining({ error: "stream idle timeout" }) },
+    ]);
+  });
+
+  it("does not announce a release when the failed run read nothing", async () => {
+    await system.steeringMessage.deleteMany({ where: { botId } });
+    const fixture = await runSteeredByMessage("running");
+    await system.steeringMessage.updateMany({
+      where: { runId: fixture.run.id },
+      data: { claimedAt: null },
+    });
+    const before = await system.event.findFirstOrThrow({
+      where: { threadId },
+      orderBy: { seq: "desc" },
+    });
+    await failRun(fixture);
+    expect((await releasedAfter(before.seq)).map((event) => event.type)).toEqual(["run.failed"]);
+  });
+
+  it("tells the chat a message an expired run read is queued again", async () => {
+    await system.steeringMessage.deleteMany({ where: { botId } });
+    const fixture = await runSteeredByMessage("waiting_takeover");
+    const [row] = await system.steeringMessage.findMany({ where: { runId: fixture.run.id } });
+    const { updatedAt } = await system.run.findUniqueOrThrow({ where: { id: fixture.run.id } });
+    const before = await system.event.findFirstOrThrow({
+      where: { threadId },
+      orderBy: { seq: "desc" },
+    });
+    const expired = await system.$transaction((tx) =>
+      expireStuckRun(tx, {
+        runId: fixture.run.id,
+        threadId,
+        status: "waiting_takeover",
+        updatedAt,
+        now: new Date(),
+      }),
+    );
+    const released = await system.event.findFirstOrThrow({
+      where: { threadId, seq: { gt: before.seq }, type: "run.steering.released" },
+    });
+    expect(released.payload).toEqual({ messageIds: [row?.messageId] });
+    // The chat is told up to the release, which comes after the cancel.
+    expect(expired).toMatchObject({ seq: released.seq });
+  });
+
   /** A second person in the same space, so messages from both land in one bot thread. */
   async function addPartner() {
     if (await system.user.findUnique({ where: { id: partnerId } })) return;

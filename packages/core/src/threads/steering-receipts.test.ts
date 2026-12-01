@@ -45,6 +45,33 @@ describe("steering receipts", () => {
     expect(messageSteeringState(receipts, "m3")).toBeUndefined();
   });
 
+  it("queues a group message for every member holding it, though the event names one bot", () => {
+    const receipts = apply([
+      {
+        type: "thread.message.created",
+        botId: "ada",
+        payload: { messageId: "m1", role: "user", queued: true, queuedBotIds: ["ada", "grace"] },
+      },
+      claimed(["m1"], "run-1", "ada"),
+    ]);
+    expect(receipts).toEqual([
+      { messageId: "m1", botId: "ada", state: "read", runId: "run-1" },
+      { messageId: "m1", botId: "grace", state: "queued" },
+    ]);
+    // Still queued while one member has not read it.
+    expect(messageSteeringState(receipts, "m1")).toBe("queued");
+  });
+
+  it("turns a read message back to queued when its failed run releases it", () => {
+    const receipts = apply([
+      queuedMessage("m1"),
+      claimed(["m1"]),
+      released(["m1"], false),
+      { type: "run.failed", runId: "run-1" },
+    ]);
+    expect(receipts).toEqual([{ messageId: "m1", botId: "ada", state: "queued" }]);
+  });
+
   it("ignores messages the bot was not busy for and events about no message", () => {
     const none: SteeringReceipt[] = [];
     for (const event of [

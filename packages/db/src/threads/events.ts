@@ -283,7 +283,7 @@ export function createThreadEvents(
       publishOrganizationChange(prisma, realtime, organizationId, alsoUserIds),
     answerRunInput: (input) => answerRunInput(prisma, input, realtime, options.runSecretWriter),
     append: (input) => appendEvent(prisma, input, realtime, options.analytics),
-    claimSteering: (input) => claimSteering(prisma, input),
+    claimSteering: (input) => claimSteering(prisma, input, realtime),
     clearThread: (input) => clearThread(prisma, input, realtime),
     answerTakeoverRequest: (input) => answerTakeoverRequest(prisma, input, realtime),
     draftRecordingsOfLease: (input) => draftRecordingsOfLease(prisma, input, realtime),

@@ -1,3 +1,4 @@
+import type { RealtimeFanout } from "@rakazo/adapter-kit";
 import type { MessageBlock } from "@rakazo/contracts";
 import {
   BACKGROUND_HELPER_TRIGGER,
@@ -15,6 +16,7 @@ import {
   withTransactionRetry,
 } from "../database/transaction-retry.js";
 import { HOLDS_CHAT } from "../runs/chat-holding-runs.js";
+import { notifyRealtime } from "./event-stream.js";
 import { appendEventInTransaction } from "./events.js";
 import { mayBeChannelMessage, readMessageBlocks, storedMessageBlocks } from "./message-blocks.js";
 import { createThreadMessageInTransaction } from "./messages.js";
@@ -43,15 +45,20 @@ export interface ClaimedSteeringMessage {
 export async function claimSteering(
   prisma: PrismaClient,
   input: ClaimSteeringInput,
+  realtime?: RealtimeFanout,
 ): Promise<ClaimedSteeringMessage[]> {
   // Runs claim before every model turn, so a briefly saturated pool must not fail the run.
-  return withTransactionRetry(() => claimSteeringOnce(prisma, input));
+  const claimed = await withTransactionRetry(() => claimSteeringOnce(prisma, input));
+  // The claim event marks the messages read; tell the chat now rather than with the run's next
+  // event. Best effort: the event is durable and clients recover it from their cursor.
+  if (claimed.seq !== null) await notifyRealtime(realtime, input.threadId, claimed.seq);
+  return claimed.items;
 }
 
 async function claimSteeringOnce(
   prisma: PrismaClient,
   input: ClaimSteeringInput,
-): Promise<ClaimedSteeringMessage[]> {
+): Promise<{ items: ClaimedSteeringMessage[]; seq: number | null }> {
   return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     await tx.$queryRaw`SELECT id FROM threads WHERE id = ${input.threadId} FOR UPDATE`;
     const run = await tx.run.findFirst({
@@ -72,7 +79,7 @@ async function claimSteeringOnce(
         sourceMessage: { select: { id: true, blocks: true } },
       },
     });
-    if (!run || run.trigger === "created") return [];
+    if (!run || run.trigger === "created") return { items: [], seq: null };
     const delegatedResult = run.trigger === HELPER_RESULT_TRIGGER;
     // Result turns answer in the originating conversation. Their own source is the helper's
     // card, which says nothing about whether pending steering came from a private app chat.
@@ -91,27 +98,28 @@ async function claimSteeringOnce(
             sourceMessage: { select: { id: true, blocks: true } },
           },
         });
-        if (!origin) return [];
+        if (!origin) return { items: [], seq: null };
         if (
           origin.trigger !== BACKGROUND_HELPER_TRIGGER &&
           origin.trigger !== HELPER_RESULT_TRIGGER
         ) {
-          if (origin.threadId !== input.threadId) return [];
+          if (origin.threadId !== input.threadId) return { items: [], seq: null };
           conversation = origin;
           found = true;
           break;
         }
         originId = origin.delegatedFromRunId;
       }
-      if (!found) return [];
+      if (!found) return { items: [], seq: null };
     }
     const messaging = conversation.trigger === "messaging";
-    if (delegatedResult && messaging && !conversation.sourceMessage) return [];
+    if (delegatedResult && messaging && !conversation.sourceMessage)
+      return { items: [], seq: null };
     const source =
       messaging && conversation.sourceMessage
         ? readMessageBlocks(conversation.sourceMessage)
         : undefined;
-    if (delegatedResult && source?.intact === false) return [];
+    if (delegatedResult && source?.intact === false) return { items: [], seq: null };
     const channelId = messagingChannelId(source?.blocks);
     // A source that lost entries may have lost its channel marker, so this run could be a group
     // one: it takes only steering already addressed to it, never the owner's pending private rows.
@@ -149,7 +157,7 @@ async function claimSteeringOnce(
       include: { message: { select: { id: true, blocks: true, seq: true } } },
       orderBy: [{ message: { seq: "asc" } }, { id: "asc" }],
     });
-    if (steering.length === 0) return [];
+    if (steering.length === 0) return { items: [], seq: null };
     await tx.steeringMessage.updateMany({
       where: { id: { in: steering.map((item) => item.id) }, claimedAt: null },
       data: { runId: input.runId, claimedAt: new Date() },
@@ -160,7 +168,7 @@ async function claimSteeringOnce(
       where: { id: input.threadId },
       select: { nextMessageSeq: true },
     });
-    await appendEventInTransaction(tx, {
+    const claimedEvent = await appendEventInTransaction(tx, {
       threadId: input.threadId,
       spaceId: run.spaceId,
       botId: input.botId,
@@ -211,7 +219,7 @@ async function claimSteeringOnce(
       // A row that lost entries may have lost its group sender: it is not taken as the owner's.
       return intact && item.userId === run.userId;
     };
-    return steering.map((item) => {
+    const items = steering.map((item) => {
       const blocks = storedMessageBlocks(item.message);
       return {
         id: item.id,
@@ -230,6 +238,7 @@ async function claimSteeringOnce(
                   : ("member" as const),
       };
     });
+    return { items, seq: claimedEvent.seq };
   }, THREAD_LOCK_TRANSACTION_OPTIONS);
 }
 
@@ -273,10 +282,36 @@ export async function discardAnsweredSteering(
   });
 }
 
+/**
+ * Tell the chat that messages a run had read go back to the queue, because the run ended without
+ * answering them: a `run.steering.released` event per bot, without `dropped`, turns their "Read"
+ * back into "Queued" live, as a reload of the snapshot shows them. Returns the last event's seq.
+ */
+export async function announceReleasedSteering(
+  tx: Prisma.TransactionClient,
+  input: { spaceId: string; threadId: string },
+  rows: readonly { botId: string; messageId: string }[],
+): Promise<number | null> {
+  let seq: number | null = null;
+  for (const botId of new Set(rows.map((row) => row.botId))) {
+    const event = await appendEventInTransaction(tx, {
+      spaceId: input.spaceId,
+      threadId: input.threadId,
+      botId,
+      type: "run.steering.released",
+      payload: {
+        messageIds: rows.filter((row) => row.botId === botId).map((row) => row.messageId),
+      },
+    });
+    seq = event.seq;
+  }
+  return seq;
+}
+
 /** Release steering a failed reply never answered. Return whether its source can be retried. */
 export async function settleFailedRunSteering(
   tx: Prisma.TransactionClient,
-  input: { runId: string; threadId: string; retryable?: boolean },
+  input: { runId: string; threadId: string; spaceId: string; retryable?: boolean },
   userId: string | undefined,
 ): Promise<boolean> {
   // Do this before the partial reply is saved: a reply the failure cut short answers no steering.
@@ -289,13 +324,18 @@ export async function settleFailedRunSteering(
   });
   // A continuation's source is the newest steering it was created for. Only newer
   // messages justify another run after failure, even if setup failed before claiming.
-  await tx.steeringMessage.updateMany({
-    where: {
-      runId: input.runId,
-      message: sourceMessage ? { seq: { gt: sourceMessage.seq } } : undefined,
-    },
-    data: { runId: null },
+  const releasedWhere = {
+    runId: input.runId,
+    message: sourceMessage ? { seq: { gt: sourceMessage.seq } } : undefined,
+  };
+  // Only the ones it had read show "Read" in the chat; the rest already show "Queued".
+  const released = await tx.steeringMessage.findMany({
+    where: { ...releasedWhere, claimedAt: { not: null } },
+    select: { botId: true, messageId: true },
+    orderBy: { messageId: "asc" },
   });
+  await tx.steeringMessage.updateMany({ where: releasedWhere, data: { runId: null } });
+  await announceReleasedSteering(tx, input, released);
   if (
     !input.retryable ||
     sourceMessage?.role !== "user" ||

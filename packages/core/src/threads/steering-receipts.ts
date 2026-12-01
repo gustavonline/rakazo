@@ -60,13 +60,22 @@ export function applySteeringReceiptEvent(
     event.type === "thread.message.created" &&
     payload?.role === "user" &&
     payload.queued === true &&
-    typeof payload.messageId === "string" &&
-    botId
+    typeof payload.messageId === "string"
   ) {
-    // A read receipt that arrived first stays read.
-    return upsert(receipts, [payload.messageId], botId, (current, messageId) =>
-      current?.state === "read" ? current : { messageId, botId, state: "queued" },
-    );
+    // A group message names every member holding it; the event itself carries one bot.
+    const queuedBotIds = Array.isArray(payload.queuedBotIds)
+      ? payload.queuedBotIds.filter((id): id is string => typeof id === "string")
+      : botId
+        ? [botId]
+        : [];
+    let next = receipts as SteeringReceipt[];
+    for (const queuedBotId of queuedBotIds) {
+      // A read receipt that arrived first stays read.
+      next = upsert(next, [payload.messageId], queuedBotId, (current, messageId) =>
+        current?.state === "read" ? current : { messageId, botId: queuedBotId, state: "queued" },
+      );
+    }
+    return queuedBotIds.length ? next : unchanged;
   }
   if (event.type === "run.steering.claimed" && botId) {
     const ids = messageIds(payload);
