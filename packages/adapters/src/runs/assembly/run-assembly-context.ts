@@ -44,6 +44,7 @@ import {
   voiceCallInstruction,
 } from "./run-instructions.prompt.js";
 import { loadSharedSpaceNote } from "./shared-space-note.js";
+import { loadSystemStopNote } from "./system-stop-note.js";
 
 export async function createRunContext(
   services: RunExecutorServices,
@@ -398,6 +399,11 @@ export async function buildTurnPrompt(
     people && !ownerComputerRoutine
       ? await loadSharedSpaceNote(deps.prisma, run.spaceId, run.userId)
       : undefined;
+  // Per-turn: after Rakazo itself ended the previous run, so the bot does not blame the person.
+  const systemStopNote = await bestEffort(
+    "load how the previous run ended",
+    loadSystemStopNote(deps.prisma, run),
+  );
   const prompt = [
     replyContext,
     parts.meetingContext,
@@ -416,6 +422,7 @@ export async function buildTurnPrompt(
     )}\n</current_time>`,
     lateRoutineNote,
     sharedSpaceNote,
+    systemStopNote,
   ]
     .filter(Boolean)
     .join("\n\n");
