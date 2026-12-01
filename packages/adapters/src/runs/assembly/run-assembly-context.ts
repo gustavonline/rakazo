@@ -400,10 +400,10 @@ export async function buildTurnPrompt(
       ? await loadSharedSpaceNote(deps.prisma, run.spaceId, run.userId)
       : undefined;
   // Per-turn: after Rakazo itself ended the previous run, so the bot does not blame the person.
-  const systemStopNote = await bestEffort(
-    "load how the previous run ended",
-    loadSystemStopNote(deps.prisma, run),
-  );
+  // Not for a routine on the owner's computer, which keeps unapproved chat text out.
+  const systemStopNote = ownerComputerRoutine
+    ? undefined
+    : await bestEffort("load how the previous run ended", loadSystemStopNote(deps.prisma, run));
   const prompt = [
     replyContext,
     parts.meetingContext,

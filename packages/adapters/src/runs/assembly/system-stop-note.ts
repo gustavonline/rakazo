@@ -1,4 +1,4 @@
-import { BACKGROUND_HELPER_TRIGGER } from "@rakazo/core";
+import { BACKGROUND_HELPER_TRIGGER, stuckWorkStatusMessages } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import type { SystemStop } from "./system-stop-note.prompt.js";
 import { systemStopNote } from "./system-stop-note.prompt.js";
@@ -13,8 +13,9 @@ type StopRun = {
 
 /**
  * How the bot's run just before this one in the same chat ended, when Rakazo ended it: an error
- * (`failed`) or a cancellation with a saved reason, such as a wait that expired. A Stop from the
- * person cancels without a reason and gets no note. Only the run right before counts, so the note
+ * (`failed`) or a cancellation Rakazo made itself, which is only an expired wait. A Stop from
+ * the person gets no note, even when the run still carries an earlier reason such as "Run setup
+ * failed; retrying": Stop does not clear `error`, so only the expired-wait messages count. Only the run right before counts, so the note
  * is given once: the next run sees this one, which ended on its own.
  */
 export function systemStopOf(previous: {
@@ -24,7 +25,11 @@ export function systemStopOf(previous: {
 }): SystemStop | undefined {
   const reason = previous.error?.trim();
   if (!reason) return undefined;
-  if (previous.status !== "failed" && previous.status !== "cancelled") return undefined;
+  if (previous.status === "cancelled") {
+    if (!stuckWorkStatusMessages().includes(reason)) return undefined;
+  } else if (previous.status !== "failed") {
+    return undefined;
+  }
   return { status: previous.status, reason, started: previous.startedAt !== null };
 }
 
