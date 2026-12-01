@@ -8,7 +8,7 @@ import type {
   MessageReaction,
   ThreadMessage,
 } from "@rakazo/contracts";
-import type { ChildBotBlock, FoldedTranscript } from "@rakazo/core";
+import type { ChildBotBlock, FoldedTranscript, RunWait } from "@rakazo/core";
 import {
   continuedSenderMessageIds,
   expandPeerReplies,
@@ -39,13 +39,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { ActiveBotGlyph } from "../../../components/ai/CollaborationMarker";
+import { ActiveBotGlyph, WaitingBotLine } from "../../../components/ai/CollaborationMarker";
 import { VoiceChatCard } from "../../../components/call/VoiceChatCard";
 import {
   isDetachedRange,
   lastSelectedText,
   quoteDraftForSelection,
 } from "../../../lib/chat/quote-selection";
+import { waitingLabel } from "../../../lib/chat/run-wait-label";
 import { messageHasVisibleBlocks } from "../../../lib/chat/tool-activity-view";
 import { TRANSCRIPT_CONTENT_PADDING } from "../../../lib/chat/transcript-layout";
 import {
@@ -94,6 +95,8 @@ export const Transcript = memo(function Transcript({
   running,
   workingBots,
   workingRoutine,
+  workingSince,
+  waitingBots = [],
   userBubble,
   onCallBack,
   onLoadOlder,
@@ -140,6 +143,10 @@ export const Transcript = memo(function Transcript({
   running: boolean;
   workingBots: GroupAvatarMember[];
   workingRoutine?: string;
+  /** When the current work started, for the time shown on the working line. */
+  workingSince?: string;
+  /** Runs paused for someone: what each waits for, shown while nothing else says so. */
+  waitingBots?: Array<RunWait & { bot: GroupAvatarMember }>;
   /** Your bubbles take the bot's color in its own chat. */
   userBubble?: { background: string; foreground: string };
   /** Calls the bot back from a missed call in the transcript. */
@@ -848,8 +855,15 @@ export const Transcript = memo(function Transcript({
           !messages.some(
             (message) => message.id.startsWith("progress:") && liveMessageComposing(message.blocks),
           ) ? (
-            <ActiveBotGlyph bots={workingBots} label={workingLabel} />
+            <ActiveBotGlyph bots={workingBots} label={workingLabel} since={workingSince} />
           ) : null}
+          {waitingBots.map((wait) => (
+            <WaitingBotLine
+              key={wait.runId}
+              bot={wait.bot}
+              label={waitingLabel(wait.kind, wait.yours)}
+            />
+          ))}
         </div>
       </ImageGalleryProvider>
       <span role="status" data-testid="reply-announcement" className="sr-only">

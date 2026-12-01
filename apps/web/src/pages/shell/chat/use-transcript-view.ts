@@ -6,7 +6,9 @@ import {
   foldPeerReplies,
   isActive,
   isRunWorking,
+  runWaits,
   workingRoutineName,
+  workingSince,
 } from "@rakazo/core";
 import type { GroupAvatarMember } from "@rakazo/ui-web";
 import { useCallback, useMemo } from "react";
@@ -78,6 +80,23 @@ export function useTranscriptView({
       status: run.status,
     };
   });
+  const waitingBots = useMemo(
+    () =>
+      runWaits(activeSnapshot, meId).map((wait) => {
+        const bot = resolveBot(wait.botId);
+        return {
+          ...wait,
+          bot: {
+            botId: wait.botId,
+            color: bot?.color ?? FALLBACK_BOT_COLOR,
+            avatarSet: bot?.avatarSet,
+            name: bot?.name,
+            status: wait.kind === "takeover" ? "waiting_takeover" : "waiting_input",
+          },
+        };
+      }),
+    [activeSnapshot, meId, resolveBot],
+  );
   const resolveMemberName = useCallback(
     (botId: string | undefined) =>
       groupTranscriptMemberName({
@@ -105,6 +124,8 @@ export function useTranscriptView({
       running: workingRuns.length > 0,
       workingBots,
       workingRoutine: workingRoutineName(workingRuns),
+      workingSince: workingSince(workingRuns),
+      waitingBots,
       memberName: resolveMemberName,
       peerBot: resolveBot,
     },

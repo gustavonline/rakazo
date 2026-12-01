@@ -20,6 +20,7 @@ vi.mock("@lingui/react/macro", () => ({
 }));
 
 vi.mock("@lingui/core/macro", () => ({
+  t: (strings: TemplateStringsArray, ...values: unknown[]) => stableT(strings, ...values),
   plural: (count: number, forms: { one: string; other: string }) =>
     (count === 1 ? forms.one : forms.other).replace("#", String(count)),
 }));
@@ -658,4 +659,41 @@ it("announces the first reply in a thread that opened empty", () => {
   expect(liveRegion()).toBe("");
   render(baseProps([{ ...textMessage("m1", "bot", "Hello there"), botId: "bot" }]));
   expect(liveRegion()).toBe("Atlas: Hello there");
+});
+
+it("ticks the working time after a minute and stops it while the run waits for an answer", () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-12-01T10:00:50.000Z"));
+    const props = { ...baseProps(history()), workingSince: "2026-12-01T10:00:00.000Z" };
+    render(props);
+    const elapsed = () =>
+      container.querySelector('[data-testid="working-elapsed"]')?.textContent ?? null;
+    expect(elapsed()).toBeNull();
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(elapsed()).toBe("1m 00s");
+    act(() => vi.advanceTimersByTime(65_000));
+    expect(elapsed()).toBe("2m 05s");
+
+    render({
+      ...props,
+      running: false,
+      workingBots: [],
+      workingSince: undefined,
+      waitingBots: [
+        {
+          runId: "run",
+          botId: "bot",
+          kind: "approval",
+          yours: true,
+          bot: { botId: "bot", color: "orange", status: "waiting_input" },
+        },
+      ],
+    });
+    expect(elapsed()).toBeNull();
+    const waiting = container.querySelectorAll('[data-testid="waiting-line"]');
+    expect([...waiting].map((line) => line.textContent)).toEqual(["Waiting for your approval"]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
