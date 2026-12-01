@@ -420,13 +420,10 @@ function runFromStartedEvent(
     modelId: previous?.modelId ?? null,
     error: null,
     startedAt: previous?.startedAt ?? event.createdAt,
-    // The newest start, as the snapshot reports it: a run resumed after a pause for the person
-    // starts its working time again, so the wait is left out. A repeated start while it already
-    // runs keeps the time it has.
-    workingSince:
-      previous?.status === "running"
-        ? (previous.workingSince ?? previous.startedAt ?? event.createdAt)
-        : event.createdAt,
+    // The newest start, as the snapshot reports it: every run.started (a resume after a pause, or
+    // a new attempt after a requeue) starts the working time again. Replays of the same event are
+    // dropped by the cursor check before they get here.
+    workingSince: event.createdAt,
     completedAt: null,
     createdAt: previous?.createdAt ?? event.createdAt,
   };

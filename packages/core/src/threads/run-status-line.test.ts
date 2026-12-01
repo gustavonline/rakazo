@@ -54,7 +54,8 @@ describe("working time on the status line", () => {
       seq: 1,
       createdAt: "2026-12-01T10:00:00.000Z",
     });
-    // A repeated start of the same working run keeps its start.
+    // A repeated start of the same working run (a new attempt) moves the working start, as the
+    // snapshot's newest run.started does; the first start stays.
     const repeated = reduceThreadSnapshot(started, {
       type: "run.started",
       runId: "r1",
@@ -63,6 +64,7 @@ describe("working time on the status line", () => {
       createdAt: "2026-12-01T10:00:30.000Z",
     });
     expect(repeated?.activeRuns?.[0]?.startedAt).toBe("2026-12-01T10:00:00.000Z");
+    expect(repeated?.activeRuns?.[0]?.workingSince).toBe("2026-12-01T10:00:30.000Z");
     const waiting = reduceThreadSnapshot(repeated, {
       type: "run.waiting_input",
       runId: "r1",
