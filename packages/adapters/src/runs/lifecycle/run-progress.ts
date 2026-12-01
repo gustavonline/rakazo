@@ -74,7 +74,9 @@ export async function createReplyState(
     lastSteeringResetAt: Number.NEGATIVE_INFINITY,
     lastProgressBeatAt: Number.NEGATIVE_INFINITY,
     toolCallsAtLastWord: 0,
-    lastWordAt: 0,
+    // Now, not 0: an attempt that resumes without a saved reply snapshot (ACP agents save none)
+    // counts its silence from when it resumed, so its first step does not trigger a reminder.
+    lastWordAt: Date.now(),
     progressReminders: 0,
     workingNotes: [],
     textSinceLastStep: "",

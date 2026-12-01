@@ -1,6 +1,6 @@
 import type { Run } from "@rakazo/db";
 import * as Logging from "@rakazo/logging";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExecutorDeps } from "../executor/executor-deps.js";
 import { createReplyState } from "../lifecycle/run-progress.js";
 import { restoreReply, snapshotReply } from "./reply-snapshot.js";
@@ -20,7 +20,15 @@ function captureLogs() {
 }
 
 describe("a reply saved with a handed-back turn", () => {
-  afterEach(() => vi.restoreAllMocks());
+  // A fresh reply counts silence from its creation, so compare replies made at one instant.
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000_000);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   it("continues in the next attempt with its steps, kept calls and held notes", async () => {
     const before = await freshReply();
@@ -181,6 +189,8 @@ describe("the silent-step reminder's state across a pause (Fable wave 2 L1)", ()
   });
 
   it("keeps the fresh attempt's values for a reply saved before these fields", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000_000);
     const before = await freshReply();
     const saved = JSON.parse(JSON.stringify(snapshotReply(before)));
     delete saved.toolCallsAtLastWord;
@@ -190,6 +200,7 @@ describe("the silent-step reminder's state across a pause (Fable wave 2 L1)", ()
     restoreReply(after, saved, "run-1");
     expect(after.toolCallsAtLastWord).toBe(0);
     expect(after.progressReminders).toBe(0);
-    expect(after.lastWordAt).toBe(0);
+    // The fresh attempt's own start (Fable wave 2 re-review 4-L1).
+    expect(after.lastWordAt).toBe(1_000_000_000);
   });
 });

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunContext } from "../assembly/run-context.js";
 import {
   canPublishDurableNarration,
+  createReplyState,
   durableProgressAllows,
   naturalBeatDue,
   naturalTurnProgressAllows,
@@ -236,5 +237,22 @@ describe("reminder limits (Fable wave 2 M3, L1)", () => {
       if (progressReminderDue(run, true)) given += 1;
     }
     expect(given).toBe(PROGRESS_REMINDER_MAX_PER_RUN);
+  });
+});
+
+describe("a resumed attempt with no reply snapshot (Fable wave 2 re-review 4-L1)", () => {
+  it("counts silence from the resume, so its first step after a card is not reminded", async () => {
+    // An ACP run paused on a card two minutes into its turn, then resumed: no snapshot is saved.
+    const run = { id: "run", startedAt: new Date(NOW - 120_000) };
+    const deps = { prisma: { message: { findMany: async () => [] } } };
+    const state = await createReplyState(deps as never, run as never, []);
+    expect(state.lastWordAt).toBe(NOW);
+    const resumed = {
+      ...ctx(),
+      state: { reply: { ...state, toolCalls: steps(1) } },
+    } as unknown as RunContext;
+    expect(progressReminderDue(resumed, true)).toBeUndefined();
+    vi.setSystemTime(NOW + 90_000);
+    expect(progressReminderDue(resumed, true)).toBeDefined();
   });
 });
