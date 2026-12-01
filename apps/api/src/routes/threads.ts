@@ -57,7 +57,7 @@ import { retryThreadRun } from "../threads/thread-retry.js";
 import type { UserSendInput } from "../threads/thread-send.js";
 import { sendAsUser } from "../threads/thread-send.js";
 import { threadSnapshot } from "../threads/thread-snapshot.js";
-import { stopThreadRuns } from "../threads/thread-stop.js";
+import { sendQueuedNow, stopThreadRuns } from "../threads/thread-stop.js";
 import { takeoverReleaser } from "../threads/thread-takeover.js";
 import type { ThreadTarget } from "../threads/thread-target.js";
 import { resolveThreadTarget, threadHead } from "../threads/thread-target.js";
@@ -284,6 +284,11 @@ export function threadsRoutes(ctx: RouterContext) {
         const target = await resolveThreadTarget(deps.prisma, context.actor, input);
         await stopThreadRuns(deps, context.actor, target);
         return { ok: true as const };
+      }),
+      sendNow: authed.threads.sendNow.handler(async ({ context, input }) => {
+        const target = await resolveThreadTarget(deps.prisma, context.actor, input);
+        if (target.kind !== "bot") return { status: "nothing_to_send" as const };
+        return sendQueuedNow(deps, context.actor, target);
       }),
       retry: authed.threads.retry.handler(async ({ context, input }) => {
         const { actor } = context;

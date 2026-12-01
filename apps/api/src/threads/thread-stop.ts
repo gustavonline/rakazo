@@ -1,9 +1,10 @@
-import type { SandboxProvider } from "@rakazo/adapter-kit";
+import type { JobPublisher, SandboxProvider } from "@rakazo/adapter-kit";
 import {
   cancelComputerRunWork,
   returnHelperOutcome,
   screenLeaseIdForRun,
   toComputerRef,
+  wakeRun,
 } from "@rakazo/adapters";
 import type { Actor, MessageBlock } from "@rakazo/contracts";
 import {
@@ -11,13 +12,14 @@ import {
   BACKGROUND_HELPER_TRIGGER,
   parseMessagingCommand,
 } from "@rakazo/core";
-import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
+import type { Prisma, PrismaClient, SendSteeringNowResult, ThreadEvents } from "@rakazo/db";
 import {
   appendEventInTransaction,
   clearEndedRunState,
   conversationRunsWhere,
   createThreadMessageInTransaction,
   expireComputerExecutionLeases,
+  sendSteeringNow,
   THREAD_LOCK_TRANSACTION_OPTIONS,
   transientRunEventsWhere,
 } from "@rakazo/db";
@@ -288,4 +290,35 @@ export async function finishThreadStop(
     }),
   );
   await expireComputerExecutionLeases(deps.prisma, { runId: { in: runIds } });
+}
+
+/**
+ * "Send now": stop only the bot's working turn so the messages queued behind it are answered at
+ * once. Everything Stop also ends (paused cards, helpers, a teammate's request) keeps running.
+ */
+export async function sendQueuedNow(
+  deps: {
+    prisma: PrismaClient;
+    sandbox: SandboxProvider;
+    events: Pick<ThreadEvents, "notify" | "publishSpaceChange">;
+    jobs: Pick<JobPublisher, "enqueue">;
+  },
+  actor: Pick<Actor, "spaceId" | "userId">,
+  target: { threadId: string; botId: string },
+): Promise<{ status: SendSteeringNowResult["status"] }> {
+  const result = await sendSteeringNow(deps.prisma, {
+    spaceId: actor.spaceId,
+    threadId: target.threadId,
+    botId: target.botId,
+  });
+  if (result.status !== "sent") return { status: result.status };
+  await finishThreadStop(deps, actor, target, {
+    runIds: [result.cancelledRunId],
+    computers: result.computers,
+    leases: result.leases,
+    eventSeq: result.eventSeq,
+    stoppedHelpers: [],
+  });
+  await wakeRun(deps.jobs, result.continuationRunId);
+  return { status: "sent" };
 }

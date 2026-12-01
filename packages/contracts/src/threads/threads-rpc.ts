@@ -93,6 +93,13 @@ export const threadsRpc = {
       )
       .output(z.object({ ok: z.literal(true), runIds: z.array(Id).optional() })),
     stop: oc.input(threadTarget).output(z.object({ ok: z.literal(true) })),
+    /**
+     * Stops only the bot's working turn and answers the messages queued behind it now. Paused
+     * cards, helpers and work for others keep running. Its own route, so an older server refuses.
+     */
+    sendNow: oc
+      .input(z.object({ botId: Id }))
+      .output(z.object({ status: z.enum(["sent", "nothing_to_send", "busy_elsewhere"]) })),
     /** Runs a failed reply again from the message that started it. */
     retry: oc.input(threadTarget.safeExtend({ runId: Id })).output(z.object({ runId: Id })),
     // Its own route, so a server without it refuses rather than stopping the whole chat.

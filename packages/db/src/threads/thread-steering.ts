@@ -9,6 +9,7 @@ import {
   messagingChannelId,
   QUEUE_HOLDING_RUN_STATUSES,
   STEERING_CONTINUATION_PROMPT,
+  STEERING_INTERRUPTED_CONTINUATION_PROMPT,
 } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "../database/client.js";
 import {
@@ -359,6 +360,8 @@ export async function settleFailedRunSteering(
 export async function createPendingSteeringRun(
   tx: Prisma.TransactionClient,
   input: { spaceId: string; threadId: string; botId: string },
+  /** "Send now" cut the previous turn off: its prompt says that work is unfinished. */
+  options: { interrupted?: boolean } = {},
 ): Promise<string | null> {
   const active = await tx.run.findFirst({
     where: {
@@ -400,7 +403,9 @@ export async function createPendingSteeringRun(
       prompt:
         origin === "webhook" || origin === "routine"
           ? blocksToAgentHistoryText(storedMessageBlocks(source.message))
-          : STEERING_CONTINUATION_PROMPT,
+          : options.interrupted
+            ? STEERING_INTERRUPTED_CONTINUATION_PROMPT
+            : STEERING_CONTINUATION_PROMPT,
       status: "queued",
     },
   });
