@@ -487,3 +487,25 @@ it("says under a message sent to a busy bot whether a run has read it", () => {
   renderView("bot", [{ kind: "text", text: "On it." }], { steeringState: "queued" });
   expect(receipt()).toBeNull();
 });
+
+it("offers Send now only on a queued message, and says why when the server won't stop the turn", async () => {
+  const text = [{ kind: "text" as const, text: "Also check shipping." }];
+  const button = () => container.querySelector<HTMLButtonElement>('[data-testid="send-now"]');
+  const onSendNow = vi.fn(async () => "busy_elsewhere" as const);
+  renderView("user", text, { steeringState: "read", onSendNow });
+  // A message a run already read is being answered: no button (Fable 5b-L4).
+  expect(button()).toBeNull();
+  renderView("user", text, { steeringState: "queued" });
+  expect(button()).toBeNull();
+
+  renderView("user", text, { steeringState: "queued", onSendNow });
+  expect(button()?.textContent).toBe("Send now");
+  await act(async () => {
+    button()?.click();
+  });
+  expect(onSendNow).toHaveBeenCalledTimes(1);
+  expect(button()).toBeNull();
+  expect(container.querySelector('[data-testid="send-now-refused"]')?.textContent).toBe(
+    "· Busy with other work, it waits",
+  );
+});

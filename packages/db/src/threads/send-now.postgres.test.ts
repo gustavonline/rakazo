@@ -162,6 +162,36 @@ describePostgres("Send now (PostgreSQL)", () => {
     if (result.status !== "sent") return;
     const moved = await system.steeringMessage.findUniqueOrThrow({ where: { id: row.id } });
     expect(moved).toMatchObject({ runId: result.continuationRunId, claimedAt: null });
+    // Its "Read" turns back into "Queued" live, after the cancel that clears the turn's labels
+    // (Fable wave 2 L11), and the chat is notified up to that event.
+    const events = await system.event.findMany({
+      where: { threadId, seq: { gte: result.eventSeq - 1 } },
+      orderBy: { seq: "asc" },
+      select: { type: true, seq: true, payload: true },
+    });
+    const cancelled = events.find((found) => found.type === "run.cancelled");
+    const released = events.find((found) => found.type === "run.steering.released");
+    expect(released?.payload).toEqual({ messageIds: [row.messageId] });
+    expect(released?.seq).toBe(result.eventSeq);
+    expect(cancelled!.seq).toBeLessThan(released!.seq);
+  });
+
+  it("sends no release event when the stopped turn had read nothing", async () => {
+    const working = await run("running");
+    await queued(null);
+
+    const result = await sendSteeringNow(system, input());
+
+    expect(result.status).toBe("sent");
+    if (result.status !== "sent") return;
+    const released = await system.event.count({
+      where: { threadId, runId: null, type: "run.steering.released", seq: { gt: result.eventSeq } },
+    });
+    expect(released).toBe(0);
+    const cancelled = await system.event.findFirst({
+      where: { threadId, runId: working.id, type: "run.cancelled" },
+    });
+    expect(cancelled?.seq).toBe(result.eventSeq);
   });
 
   it("leaves a teammate's request running", async () => {

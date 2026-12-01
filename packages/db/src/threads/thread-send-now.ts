@@ -8,7 +8,11 @@ import { THREAD_LOCK_TRANSACTION_OPTIONS } from "../database/transaction-retry.j
 import { cancelRunsInTransaction } from "../runs/cancel-runs.js";
 import { HOLDS_CHAT } from "../runs/chat-holding-runs.js";
 import { appendEventInTransaction, transientRunEventsWhere } from "./events.js";
-import { createPendingSteeringRun, discardAnsweredSteering } from "./thread-steering.js";
+import {
+  announceReleasedSteering,
+  createPendingSteeringRun,
+  discardAnsweredSteering,
+} from "./thread-steering.js";
 
 export type SendSteeringNowResult =
   | {
@@ -85,6 +89,12 @@ export async function sendSteeringNowInTransaction(
   // Everything new may have been answered meanwhile: then there is nothing to send now.
   if ((await countNewSteering(tx, input, holding)) === 0)
     throw new SendNowRolledBack("nothing_to_send");
+  // What the turn had read goes back to the queue: the chat is told below, so "Read" turns back
+  // into "Queued" live as it does after a reload.
+  const released = await tx.steeringMessage.findMany({
+    where: { runId: holding.id, claimedAt: { not: null } },
+    select: { botId: true, messageId: true },
+  });
   await tx.steeringMessage.updateMany({
     where: { runId: holding.id },
     data: { runId: null, claimedAt: null },
@@ -112,6 +122,8 @@ export async function sendSteeringNowInTransaction(
     payload: {},
   });
   await tx.event.deleteMany({ where: { ...transientRunEventsWhere(), runId: holding.id } });
+  // After run.cancelled, which clears the stopped turn's "Read" labels live.
+  const releasedSeq = released.length ? await announceReleasedSteering(tx, input, released) : null;
   const continuationRunId = await createPendingSteeringRun(tx, input, {
     interrupted: true,
     userId: input.userId,
@@ -122,7 +134,7 @@ export async function sendSteeringNowInTransaction(
     status: "sent",
     cancelledRunId: holding.id,
     continuationRunId,
-    eventSeq: event.seq,
+    eventSeq: releasedSeq ?? event.seq,
     leases,
     computers,
   };

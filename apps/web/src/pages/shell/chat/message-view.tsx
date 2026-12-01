@@ -14,7 +14,7 @@ import type { ChildBotBlock, PeerExchange, SteeringReceiptState } from "@rakazo/
 import { isPeerReceiptBlocks, isToolActivityBlock, otherAuthor } from "@rakazo/core";
 import { BotAvatar, cn, resolvePersonaColorDef } from "@rakazo/ui-web";
 import { UserRound } from "lucide-react";
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { CollaborationMarker } from "../../../components/ai/CollaborationMarker";
 import { BuiCard } from "../../../components/ai/primitives";
 import { ComputerCard } from "../../../components/computers/ComputerCard";
@@ -100,6 +100,7 @@ export const MessageView = memo(function MessageView({
   markedUnread = false,
   onReact,
   steeringState,
+  onSendNow,
 }: {
   artifactTarget: ArtifactTarget;
   canAnswer: boolean;
@@ -161,6 +162,11 @@ export const MessageView = memo(function MessageView({
   onReact: (message: ThreadMessage, reaction: MessageReaction) => Promise<void>;
   /** For a message sent while the bot was busy: whether a run has taken it up yet. */
   steeringState?: SteeringReceiptState;
+  /**
+   * Stop the bot's working turn and answer the queued messages at once. Offered only while this
+   * message is still queued: one a run already read is being answered, so cutting it off loses work.
+   */
+  onSendNow?: () => Promise<SendNowStatus>;
 }) {
   const { t } = useLingui();
   const isNarration =
@@ -763,6 +769,9 @@ export const MessageView = memo(function MessageView({
               : steeringState === "read"
                 ? t`Read`
                 : t`Not read, stopped`}
+            {steeringState === "queued" && onSendNow ? (
+              <SendNowButton onSendNow={onSendNow} />
+            ) : null}
           </span>
         ) : null}
         {hoverAnchorIndex === -1 ? hoverActions : null}
@@ -771,6 +780,52 @@ export const MessageView = memo(function MessageView({
     </>
   );
 });
+
+export type SendNowStatus = "sent" | "nothing_to_send" | "busy_elsewhere";
+
+/** "Send now" beside a queued message, with a short note when the server would not stop the turn. */
+function SendNowButton({ onSendNow }: { onSendNow: () => Promise<SendNowStatus> }) {
+  const { t } = useLingui();
+  const [pending, setPending] = useState(false);
+  const [refused, setRefused] = useState<Exclude<SendNowStatus, "sent"> | "failed" | null>(null);
+  const send = useCallback(async () => {
+    setPending(true);
+    setRefused(null);
+    try {
+      const status = await onSendNow();
+      if (status !== "sent") setRefused(status);
+    } catch {
+      setRefused("failed");
+    } finally {
+      setPending(false);
+    }
+  }, [onSendNow]);
+  if (refused) {
+    return (
+      <span data-testid="send-now-refused" className="ms-1.5">
+        {refused === "busy_elsewhere"
+          ? t`· Busy with other work, it waits`
+          : refused === "nothing_to_send"
+            ? t`· Already being answered`
+            : t`· Couldn't send now`}
+      </span>
+    );
+  }
+  return (
+    <>
+      {" · "}
+      <button
+        type="button"
+        data-testid="send-now"
+        disabled={pending}
+        onClick={() => void send()}
+        className="rounded-sm font-medium text-foreground/75 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 disabled:opacity-50"
+      >
+        {t`Send now`}
+      </button>
+    </>
+  );
+}
 
 /** A bot named inline in its color. A deleted, archived, or missing bot keeps only its name. */
 function BotMention({

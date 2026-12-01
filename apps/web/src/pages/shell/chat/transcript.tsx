@@ -19,6 +19,7 @@ import {
   liveMessageComposing,
   liveWorkingStepOf,
   messageSteeringState,
+  otherAuthor,
   peerExchangeLines,
   projectBotMentions,
   projectMessageReactions,
@@ -335,6 +336,13 @@ export const Transcript = memo(function Transcript({
   const shownItems = showTail ? items.slice(-FIRST_FRAME_ROWS) : items;
   const continuedSenderIds = continuedSenderMessageIds(shownItems, separatorIds, unreadDividerId);
   const workingStep = workingPlain ? liveWorkingStepOf(messages) : undefined;
+  // "Send now" asks one bot to stop its turn, so it is offered in a bot's own chat only.
+  const sendNowBotId = "botId" in artifactTarget ? artifactTarget.botId : undefined;
+  const sendNow = useCallback(async () => {
+    if (!sendNowBotId) return "nothing_to_send" as const;
+    const { status } = await rpc.threads.sendNow({ botId: sendNowBotId });
+    return status;
+  }, [rpc, sendNowBotId]);
   const workingLabel =
     liveActivityLine(messages) ??
     (workingStep?.kind === "step"
@@ -808,6 +816,15 @@ export const Transcript = memo(function Transcript({
                         meId={meId}
                         markedUnread={message.id === markedUnreadMessageId}
                         steeringState={messageSteeringState(steering, message.id)}
+                        onSendNow={
+                          running &&
+                          sendNowBotId &&
+                          message.role === "user" &&
+                          // Only your own message: Send now answers the person who presses it.
+                          !otherAuthor(message.author, meId)
+                            ? sendNow
+                            : undefined
+                        }
                         mentions={mentionView.mentions.get(message.id)}
                         pages={pageView.pages.get(message.id)}
                         isPageSuperseded={pageView.isSuperseded}

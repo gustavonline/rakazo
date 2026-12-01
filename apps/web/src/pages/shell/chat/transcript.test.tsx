@@ -721,3 +721,22 @@ it("names the current step, then says it is reviewing the result, for a Natural 
   render(baseProps([...history(), live({ succeeded: 1 })]));
   expect(workingLine()).toBe("Thinking…");
 });
+
+it("wires Send now to the bot's chat for your own queued message while the bot works", async () => {
+  const sendNow = vi.fn(async () => ({ status: "sent" as const }));
+  const spaceRpc = { threads: { sendNow } } as unknown as ComponentProps<typeof Transcript>["rpc"];
+  const steering = [{ messageId: "m4", botId: "bot", state: "queued" as const }];
+  const button = () => container.querySelector<HTMLButtonElement>('[data-testid="send-now"]');
+  render({ ...baseProps(history()), rpc: spaceRpc, steering });
+  expect(container.querySelectorAll('[data-testid="send-now"]')).toHaveLength(1);
+  await act(async () => {
+    button()?.click();
+  });
+  expect(sendNow).toHaveBeenCalledWith({ botId: "bot" });
+
+  // Not in a group chat (Send now names one bot), and not once the bot has stopped working.
+  render({ ...baseProps(history()), rpc: spaceRpc, steering, artifactTarget: { groupId: "g" } });
+  expect(button()).toBeNull();
+  render({ ...baseProps(history()), rpc: spaceRpc, steering, running: false, workingBots: [] });
+  expect(button()).toBeNull();
+});
