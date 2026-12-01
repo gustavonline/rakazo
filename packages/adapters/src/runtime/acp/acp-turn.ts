@@ -24,10 +24,6 @@ function speakerOf(item: AgentRunRequest["history"][number]): string {
 }
 
 /**
- * The images of a message the session has not been sent yet, recorded as sent from now on. Known
- * by their bytes, so one that loads later is sent whatever its place among the message's images.
- */
-/**
  * Records a message handed to the session mid-turn, in a tool result, as one the session has seen,
  * so the next turn does not send it again. Returns the images it still has to send.
  */
@@ -41,6 +37,28 @@ export function steeredIntoSession(
   return withImages ? unsentImages(session, messageId, images) : [];
 }
 
+/**
+ * Lets go of messages a turn handed over mid-turn when it was cut off, since the CLI may never
+ * have taken the tool result: the next turn sends them, with their images, from the chat.
+ */
+export function unseeSteered(session: AgentSession, messageIds: readonly string[]): void {
+  for (const id of messageIds) {
+    session.seen.delete(id);
+    session.imaged.delete(id);
+  }
+}
+
+/** Adds a paragraph to the end of the prompt's text, after its last text block. */
+export function appendPromptText(blocks: Block[], value: string): void {
+  const last = blocks.at(-1);
+  if (last?.type === "text") last.text = `${String(last.text)}\n\n${value}`;
+  else blocks.push({ type: "text", text: value });
+}
+
+/**
+ * The images of a message the session has not been sent yet, recorded as sent from now on. Known
+ * by their bytes, so one that loads later is sent whatever its place among the message's images.
+ */
 function unsentImages(
   session: AgentSession,
   id: string,

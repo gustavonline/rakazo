@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -55,8 +55,14 @@ import {
   sessionKey,
   takeReplyElsewhere,
 } from "./acp-sessions.js";
-import { contentHash, steeredIntoSession, turnText } from "./acp-turn.js";
-import { toolResultSteering, unknownToolText } from "./acp-turn.prompt.js";
+import {
+  appendPromptText,
+  contentHash,
+  steeredIntoSession,
+  turnText,
+  unseeSteered,
+} from "./acp-turn.js";
+import { steeringKeyNote, toolResultSteering, unknownToolText } from "./acp-turn.prompt.js";
 
 /** The MCP server name the CLI sees Rakazo's tools under. */
 export const ACP_TOOL_SERVER = "rakazo";
@@ -258,6 +264,13 @@ async function runAcpTurn(
   let steeringSession: AgentSession | undefined;
   /** Whether messages handed over mid-turn bring their images, as the turn's own message does. */
   let steeringImages = false;
+  /**
+   * Marks the block of messages handed over in a tool result, and is named in this turn's prompt,
+   * so text a tool returns cannot pass itself off as a message: tool output never knows it.
+   */
+  const steeringKey = randomBytes(9).toString("base64url");
+  /** Messages this turn handed over mid-turn; let go again if the turn is cut off. */
+  const steeredIds: string[] = [];
   /** How the CLI removes a session, where it can. */
   let endSession: string | undefined;
   const cancelTurn = () => {
@@ -310,7 +323,18 @@ async function runAcpTurn(
       ) {
         return undefined;
       }
-      const claimed = await request.claimSteering([...seenSteeringIds]);
+      let claimed: AgentSteeringMessage[];
+      try {
+        claimed = await request.claimSteering([...seenSteeringIds]);
+      } catch (error) {
+        // The tool already ran: a failed claim must not report it as failed. Rows the claim may
+        // have taken come back on the next call, since only a successful claim marks them seen.
+        getLogger().warn("Could not hand mid-task messages to the agent CLI", {
+          agent: descriptor.id,
+          error: sanitizeSensitiveText(error instanceof Error ? error.message : String(error)),
+        });
+        return undefined;
+      }
       seenSteeringIds.push(...claimed.map((item) => item.id));
       // A message the session already has, in this turn's prompt or from an earlier attempt of the
       // run, is claimed but not sent again.
@@ -319,6 +343,7 @@ async function runAcpTurn(
       if (steering.length === 0) return undefined;
       const images: AgentInputImage[] = [];
       for (const item of steering) {
+        steeredIds.push(item.messageId);
         images.push(
           ...steeredIntoSession(session, item.messageId, item.images ?? [], steeringImages),
         );
@@ -337,6 +362,7 @@ async function runAcpTurn(
             ? midTaskMessagePrompt(steeringText(item), canMessageUser)
             : midTaskMessageFromPrompt(steeringText(item), item.origin),
         ),
+        steeringKey,
       );
       // Ordered with the turn's other events, so the run treats it as a turn boundary.
       push({ type: "steered", fromRunUser: steering.some((item) => item.origin === "user") });
@@ -638,6 +664,8 @@ async function runAcpTurn(
       seesImages && takesImages,
       initialSteering,
     );
+    // Named in the prompt itself: a resumed CLI session may not apply the system prompt again.
+    if (request.claimSteering) appendPromptText(turn.blocks, steeringKeyNote(steeringKey));
     steeringSession = current;
     steeringImages = seesImages && takesImages;
     // The turn-start claim's rows are bound to this run already; the first tool call must not
@@ -733,6 +761,9 @@ async function runAcpTurn(
     push(replyText.trim() ? { type: "done", text: replyText } : { type: "done" });
   } catch (error) {
     if (error instanceof TurnAborted || (signal.aborted && !violation)) {
+      // Cut off after messages were handed over in a tool result the CLI may not have taken: a
+      // kept session gets them again next turn rather than never.
+      if (steeringSession && !droppedSession) unseeSteered(steeringSession, steeredIds);
       // Stopped before the CLI said anything about the new message: it may never have received
       // it, so the next turn starts over from the chat rather than skip what it was sent.
       if (ownsChatSession && sentPrompt && !promptHeard) {
