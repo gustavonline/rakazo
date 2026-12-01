@@ -45,7 +45,11 @@ describe("handing messages to a session mid-turn", () => {
   it("lets go of messages again when the turn is cut off (Fable wave 2 L22)", () => {
     const current = session();
     current.seen.add("m1");
-    const image = { name: "a.png", mimeType: "image/png" as const, data: new Uint8Array([1, 2, 3]) };
+    const image = {
+      name: "a.png",
+      mimeType: "image/png" as const,
+      data: new Uint8Array([1, 2, 3]),
+    };
     expect(steeredIntoSession(current, "m2", [image], true)).toHaveLength(1);
     expect(current.seen.has("m2")).toBe(true);
     unseeSteered(current, ["m2"]);

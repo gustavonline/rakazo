@@ -106,6 +106,11 @@ function requests(method: string) {
   return recorded().filter((event) => event.type === "request" && event.method === method);
 }
 
+/** A prompt's text without the steering key note a turn that can claim steering ends with. */
+function withoutKeyNote(text: string | undefined) {
+  return text?.split("\n\nRakazo: messages that arrive while you work")[0];
+}
+
 function promptText(index = -1) {
   const prompt = requests("session/prompt").at(index)?.params as {
     prompt: Array<{ text?: string }>;
@@ -289,6 +294,8 @@ describe("acpAgentRuntime", () => {
     const threadId = `thread-${randomUUID()}`;
     const claimSteering = vi
       .fn()
+      // The turn-start claim finds nothing; the message arrives while the agent works.
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([
         { id: "steer-1", messageId: "m2", text: "Use Celsius please", origin: "user" },
       ])
@@ -365,7 +372,10 @@ describe("acpAgentRuntime", () => {
 
   it("returns the tool's own result when handing over messages fails (Fable wave 2 H2)", async () => {
     const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
-    const claimSteering = vi.fn().mockRejectedValueOnce(new Error("lock timeout"));
+    const claimSteering = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(new Error("lock timeout"));
     const { error, events } = await collect(
       runtime,
       request({ prompt: "What is the weather?", claimSteering }),
@@ -385,6 +395,8 @@ describe("acpAgentRuntime", () => {
     const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
     const claimSteering = vi
       .fn()
+      // The turn-start claim finds nothing; the message arrives while the agent works.
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([
         { id: "steer-1", messageId: "m2", text: "Use Celsius", origin: "user" },
         { id: "steer-2", messageId: "m3", text: "And tomorrow too", origin: "user" },
@@ -403,6 +415,8 @@ describe("acpAgentRuntime", () => {
     const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
     const claimSteering = vi
       .fn()
+      // The turn-start claim finds nothing; the message arrives while the agent works.
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([
         { id: "steer-1", messageId: "m2", text: "Status?", origin: "member" },
       ])
@@ -424,6 +438,8 @@ describe("acpAgentRuntime", () => {
     const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
     const claimSteering = vi
       .fn()
+      // The turn-start claim finds nothing; the message arrives while the agent works.
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([
         { id: "steer-1", messageId: "m1", text: "What is the weather?", origin: "user" },
       ])
@@ -439,13 +455,49 @@ describe("acpAgentRuntime", () => {
     expect(events.some((event) => event.type === "steered")).toBe(false);
   });
 
+  it("does not claim the turn-start messages again at the first tool call (Fable wave 2 M8)", async () => {
+    const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
+    const claimSteering = vi
+      .fn()
+      .mockResolvedValueOnce([
+        { id: "steer-0", messageId: "m0", text: "Use Celsius", origin: "user" },
+      ])
+      .mockResolvedValue([]);
+    await collect(runtime, request({ prompt: "What is the weather?", claimSteering }));
+    expect(claimSteering).toHaveBeenNthCalledWith(1, []);
+    expect(claimSteering).toHaveBeenNthCalledWith(2, ["steer-0"]);
+  });
+
+  it("asks for no reminder when a mid-task message rides on the tool result (M8)", async () => {
+    const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
+    const claimSteering = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        { id: "steer-1", messageId: "m2", text: "Use Celsius please", origin: "user" },
+      ])
+      .mockResolvedValue([]);
+    const progressReminderDue = vi.fn(() => "Reminder");
+    await collect(
+      runtime,
+      request({ prompt: "What is the weather?", claimSteering, progressReminderDue }),
+    );
+    expect(progressReminderDue).not.toHaveBeenCalled();
+    const result = recorded().find((event) => event.type === "tool_result")?.result as {
+      content: Array<{ text?: string }>;
+    };
+    expect(result.content.map((part) => part.text).join("\n")).not.toContain("Reminder");
+  });
+
   it("claims nothing after a tool that paused the turn", async () => {
     const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
     const claimSteering = vi
       .fn()
       .mockResolvedValue([{ id: "steer-1", messageId: "m2", text: "x", origin: "user" }]);
     await collect(runtime, request({ prompt: "Send a note", claimSteering }));
-    expect(claimSteering).not.toHaveBeenCalled();
+    // Only the turn-start claim, before the prompt.
+    expect(claimSteering).toHaveBeenCalledTimes(1);
+    expect(claimSteering).toHaveBeenCalledWith([]);
   });
 
   it("starts a new session with the chat so far, and continues it with only what is new", async () => {
@@ -1258,7 +1310,7 @@ describe("acpAgentRuntime", () => {
     expect(prompts).toHaveLength(2);
     expect(prompts[0]).toContain("Additional user context:\nSwitch reasoning to low.");
     expect(prompts[0]?.match(/Switch reasoning to low\./g)).toHaveLength(1);
-    expect(prompts[1]).toBe("Next question.");
+    expect(withoutKeyNote(prompts[1])).toBe("Next question.");
   });
 
   it("does not duplicate a webhook or routine continuation prompt already carried as source steering", async () => {
@@ -1296,7 +1348,7 @@ describe("acpAgentRuntime", () => {
     )
       .map((block) => block.text ?? "")
       .join("\n");
-    expect(prompt).toBe("Webhook payload arrived.");
+    expect(withoutKeyNote(prompt)).toBe("Webhook payload arrived.");
   });
 
   it("records claimed steering images under their own message ids so later turns do not resend them", async () => {
