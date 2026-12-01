@@ -10,7 +10,7 @@ import type { Prisma, PrismaClient } from "@rakazo/db";
 import { botRunStatuses, spaceIsShared } from "@rakazo/db";
 import { resolveComputerWork, toComputerStatus } from "../computers/computer-status.js";
 import { THREAD_MESSAGE_PAGE_SIZE } from "../routes/shared.js";
-import { loadMessagePage } from "./thread-message-pages.js";
+import { loadMessagePage, peerWorkingLineEvent } from "./thread-message-pages.js";
 import { findRetryableReplySource } from "./thread-retry.js";
 import type { ThreadTarget } from "./thread-target.js";
 
@@ -103,7 +103,7 @@ export async function threadSnapshot(
         const currentRun = run?.status === "failed" && newestTerminal?.id !== run.id ? null : run;
         const workingStarts = await runWorkingStarts(tx, activeRuns);
         const liveRuns = activeRuns.filter((run) => run.trigger !== "bot_message");
-        const liveEvents =
+        const ownLiveEvents =
           liveRuns.length > 0
             ? await tx.event.findMany({
                 where: {
@@ -123,6 +123,31 @@ export async function threadSnapshot(
                 orderBy: { seq: "asc" },
               })
             : [];
+        // A teammate's run keeps its narration private, but the names of its steps let the
+        // working line say what the bot is doing, as the live stream does.
+        const peerRunIds = activeRuns
+          .filter((run) => run.trigger === "bot_message" && run.status === "running")
+          .map((run) => run.id);
+        const peerStepEvents =
+          peerRunIds.length > 0
+            ? (
+                await tx.event.findMany({
+                  where: {
+                    threadId: target.threadId,
+                    runId: { in: peerRunIds },
+                    type: { in: ["agent.tool.called", "agent.tool.completed"] },
+                  },
+                  orderBy: { seq: "asc" },
+                })
+              ).map(
+                (event) =>
+                  peerWorkingLineEvent({
+                    ...event,
+                    payload: (event.payload ?? {}) as Record<string, unknown>,
+                  }) ?? event,
+              )
+            : [];
+        const liveEvents = [...ownLiveEvents, ...peerStepEvents].sort((a, b) => a.seq - b.seq);
         return {
           messagePage,
           last,

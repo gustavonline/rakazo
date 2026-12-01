@@ -98,6 +98,7 @@ export const Transcript = memo(function Transcript({
   workingRoutine,
   workingSince,
   workingPlain = false,
+  liveMessages,
   plainStepsBot,
   waitingBots = [],
   userBubble,
@@ -153,6 +154,11 @@ export const Transcript = memo(function Transcript({
    * it is reviewing the result between steps, instead of only a tool's status line.
    */
   workingPlain?: boolean;
+  /**
+   * The chat's messages before teammate runs are folded away, for the working line: a run started
+   * by a teammate's message keeps its steps out of the transcript but still names the one it is on.
+   */
+  liveMessages?: readonly ThreadMessage[];
   /** Whether a bot's live step list starts closed (Natural replies on). */
   plainStepsBot?: (botId: string | undefined) => boolean;
   /** Runs paused for someone: what each waits for, shown under the transcript below any open card. */
@@ -329,9 +335,9 @@ export const Transcript = memo(function Transcript({
   );
   const shownItems = showTail ? items.slice(-FIRST_FRAME_ROWS) : items;
   const continuedSenderIds = continuedSenderMessageIds(shownItems, separatorIds, unreadDividerId);
-  const workingStep = workingPlain ? liveWorkingStepOf(messages) : undefined;
+  const workingStep = workingPlain ? liveWorkingStepOf(liveMessages ?? messages) : undefined;
   const workingLabel =
-    liveActivityLine(messages) ??
+    liveActivityLine(liveMessages ?? messages) ??
     (workingStep?.kind === "step"
       ? workingStep.label
       : workingStep?.kind === "reviewing"

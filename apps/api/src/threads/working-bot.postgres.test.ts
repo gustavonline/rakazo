@@ -104,8 +104,19 @@ describe.skipIf(!enabled)("working bot visibility (PostgreSQL)", () => {
           await assertRosterStatus(status);
         }
         await prisma.run.update({ where: { id: running.id }, data: { status: "running" } });
+        await prisma.$transaction((tx) =>
+          appendEventInTransaction(tx, {
+            ...scope,
+            runId: running.id,
+            type: "agent.tool.called",
+            payload: { name: "web_search", executionId: "call-1" },
+          }),
+        );
         const snapshot = await threadSnapshot({ prisma }, target);
         expect(snapshot.run).toMatchObject({ id: running.id, status: "running" });
+        // The working line can name the step, while the narration stays private.
+        const live = snapshot.messages.find((message) => message.id === `progress:${running.id}`);
+        expect(live?.blocks.map((block) => block.kind)).toEqual(["steps"]);
         expect(snapshot.activeRuns).toEqual(
           expect.arrayContaining([expect.objectContaining({ id: running.id })]),
         );

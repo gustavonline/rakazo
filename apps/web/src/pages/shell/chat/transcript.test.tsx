@@ -722,6 +722,30 @@ it("names the current step, then says it is reviewing the result, for a Natural 
   expect(workingLine()).toBe("Thinking…");
 });
 
+it("names the step of a run a teammate started, though its steps stay out of the transcript", () => {
+  const peerLive: ThreadMessage = {
+    id: "progress:run-peer",
+    threadId: "thread",
+    seq: 9999,
+    role: "bot",
+    botId: "bot",
+    runId: "run-peer",
+    createdAt: at(120),
+    blocks: [{ kind: "steps", steps: [{ label: "Shell", count: 1 }] }],
+  };
+  const workingLine = () => container.querySelector('[role="status"] .text-shimmer')?.textContent;
+  render({
+    ...baseProps(history()),
+    liveMessages: [...history(), peerLive],
+    workingPlain: true,
+    plainStepsBot: () => true,
+  });
+  expect(workingLine()).toBe("Shell");
+  // Without the live messages, the folded transcript alone has nothing to name.
+  render({ ...baseProps(history()), workingPlain: true, plainStepsBot: () => true });
+  expect(workingLine()).toBe("Thinking…");
+});
+
 it("shows a message sent while the bot works like any other, with no queue label or Send now", () => {
   // The message still steers the working turn on the server; the chat just shows it as sent.
   render(baseProps(history()));

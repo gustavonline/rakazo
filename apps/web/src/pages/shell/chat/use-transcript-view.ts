@@ -53,9 +53,19 @@ export function useTranscriptView({
     [activeSnapshot, meId],
   );
   const workingRuns = currentRuns.filter((run) => isRunWorking(run.status));
+  // A teammate's run shows only its working line: its live steps never become a message, even
+  // when the message that started it is outside the loaded page.
+  const peerRunKey = currentRuns
+    .filter((run) => run.trigger === "bot_message")
+    .map((run) => run.id)
+    .join(" ");
   const transcript = useMemo(
-    () => foldPeerReplies(activeSnapshot?.messages ?? [], { includePeerReceipts: true }),
-    [activeSnapshot?.messages],
+    () =>
+      foldPeerReplies(activeSnapshot?.messages ?? [], {
+        includePeerReceipts: true,
+        knownPeerRunIds: peerRunKey ? peerRunKey.split(" ") : [],
+      }),
+    [activeSnapshot?.messages, peerRunKey],
   );
   const artifactTarget = useMemo<ArtifactTarget>(
     () => (inGroup ? { groupId: groupId ?? "" } : { botId: active?.id ?? "" }),
@@ -136,6 +146,8 @@ export function useTranscriptView({
       workingPlain: workingRuns.length > 0 && workingRuns.every((run) => plainStepsBot(run.botId)),
       plainStepsBot,
       waitingBots,
+      // The working line reads every run's live steps, a teammate's included.
+      liveMessages: activeSnapshot?.messages,
       memberName: resolveMemberName,
       peerBot: resolveBot,
     },

@@ -43,6 +43,7 @@ import { purgeClearedThreadMemory } from "../threads/thread-memory.js";
 import {
   createThreadRunClassifier,
   loadMessagePage,
+  peerWorkingLineEvent,
   shouldForwardBackgroundThreadEvent,
   shouldForwardPeerThreadEvent,
 } from "../threads/thread-message-pages.js";
@@ -149,7 +150,10 @@ export function threadsRoutes(ctx: RouterContext) {
           async (event) => {
             switch (await classifyRun(event.runId)) {
               case "peer":
-                return shouldForwardPeerThreadEvent(event);
+                return (
+                  shouldForwardPeerThreadEvent(event) ||
+                  (target.kind === "bot" && peerWorkingLineEvent(event) !== null)
+                );
               case "background":
                 return shouldForwardBackgroundThreadEvent(event);
               case "ordinary":
@@ -170,6 +174,16 @@ export function threadsRoutes(ctx: RouterContext) {
               createdAt: new Date().toISOString(),
               payload: {},
             };
+            continue;
+          }
+          // A teammate's run in the bot's own chat: only what the working line needs.
+          if (
+            target.kind === "bot" &&
+            !shouldForwardPeerThreadEvent(event) &&
+            (await classifyRun(event.runId)) === "peer"
+          ) {
+            const line = peerWorkingLineEvent(event);
+            if (line) yield line;
             continue;
           }
           yield event;

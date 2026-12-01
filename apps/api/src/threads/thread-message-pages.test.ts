@@ -4,6 +4,7 @@ import {
   createThreadRunClassifier,
   loadAllMessages,
   loadMessagePage,
+  peerWorkingLineEvent,
   shouldForwardBackgroundThreadEvent,
   shouldForwardPeerThreadEvent,
 } from "./thread-message-pages.js";
@@ -109,6 +110,31 @@ describe("thread message pages", () => {
         payload: {},
       }),
     ).toBe(false);
+  });
+
+  it("passes a teammate run's start and step names for the working line, nothing more", () => {
+    const started = { type: "run.started", payload: { trigger: "bot_message", userId: "u" } };
+    expect(peerWorkingLineEvent(started)).toBe(started);
+    expect(
+      peerWorkingLineEvent({
+        type: "agent.tool.called",
+        runId: "run-peer",
+        payload: { name: "shell", executionId: "x1", args: { command: "secret" } },
+      }),
+    ).toEqual({
+      type: "agent.tool.called",
+      runId: "run-peer",
+      payload: { name: "shell", executionId: "x1" },
+    });
+    expect(
+      peerWorkingLineEvent({
+        type: "agent.tool.completed",
+        payload: { name: "shell", executionId: "x1", outcome: "succeeded", result: "output" },
+      })?.payload,
+    ).toEqual({ name: "shell", executionId: "x1", outcome: "succeeded" });
+    for (const type of ["thread.progress", "thread.subagent", "thread.cloud_agent"]) {
+      expect(peerWorkingLineEvent({ type, payload: { text: "narration" } })).toBeNull();
+    }
   });
 
   it.each(["thread.message.created", "thread.message.updated"])(

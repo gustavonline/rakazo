@@ -728,7 +728,7 @@ describe("threadSnapshot", () => {
   });
 
   it.each(["user", "bot_message"])(
-    "reloads live messages only for an active user run (%s)",
+    "reloads live messages for an active user run, and only step names for a teammate's (%s)",
     async (trigger) => {
       const run = {
         id: "run-1",
@@ -790,8 +790,18 @@ describe("threadSnapshot", () => {
       if (trigger === "bot_message") {
         expect(snapshot.run).toMatchObject({ id: run.id, status: "running" });
         expect(snapshot.activeRuns).toEqual([expect.objectContaining({ id: run.id })]);
-        expect(snapshot.messages).toEqual([]);
-        expect(findManyEvents).not.toHaveBeenCalled();
+        // A teammate's run reloads only its step names, for the working line.
+        expect(findManyEvents).toHaveBeenCalledOnce();
+        expect(findManyEvents).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: expect.objectContaining({
+              runId: { in: ["run-1"] },
+              type: { in: ["agent.tool.called", "agent.tool.completed"] },
+            }),
+          }),
+        );
+        expect(snapshot.messages.map((message) => message.id)).toEqual(["progress:run-1"]);
+        expect(snapshot.messages[0]?.blocks.map((block) => block.kind)).toEqual(["steps"]);
         return;
       }
       expect(findManyEvents).toHaveBeenCalledWith(

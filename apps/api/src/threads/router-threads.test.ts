@@ -521,6 +521,35 @@ describe("thread stream authorization", () => {
     });
     await stream.return(undefined);
   });
+
+  it("names a teammate run's steps in the bot's own chat without its narration or step details", async () => {
+    const { client, emit } = threadStream("bot_message");
+    const stream = await client.threads.subscribe({ botId: "bot-1", cursor: -1 });
+
+    emit(1, "hidden", { type: "thread.progress", runId: "run-peer", payload: { text: "musing" } });
+    emit(2, "step", {
+      type: "agent.tool.called",
+      runId: "run-peer",
+      payload: { name: "shell", executionId: "x1", args: { command: "ls" } },
+    });
+    emit(3, "done", {
+      type: "agent.tool.completed",
+      runId: "run-peer",
+      payload: { name: "shell", executionId: "x1", outcome: "succeeded", result: "files" },
+    });
+
+    await expect(stream.next()).resolves.toMatchObject({
+      value: { seq: 2, type: "agent.tool.called", payload: { name: "shell", executionId: "x1" } },
+    });
+    const done = await stream.next();
+    expect(done.value).toMatchObject({ seq: 3, type: "agent.tool.completed" });
+    expect((done.value as ProductEvent).payload).toEqual({
+      name: "shell",
+      executionId: "x1",
+      outcome: "succeeded",
+    });
+    await stream.return(undefined);
+  });
 });
 
 describe("threads.answerCall and threads.declineCall", () => {

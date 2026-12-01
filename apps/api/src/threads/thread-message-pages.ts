@@ -221,6 +221,29 @@ export function shouldForwardPeerThreadEvent(event: {
 }
 
 /**
+ * In a bot's own chat, a run started by a teammate's message still shows as work: its start and
+ * the names of the steps it runs reach the chat, so the working line can say what the bot is
+ * doing instead of only "Thinking". Its narration, step details and helpers stay out, and a
+ * group chat gets none of it. Returns the event to forward, stripped to what the line needs.
+ */
+export function peerWorkingLineEvent<E extends { type: string; payload: Record<string, unknown> }>(
+  event: E,
+): E | null {
+  if (event.type === "run.started") return event;
+  if (event.type !== "agent.tool.called" && event.type !== "agent.tool.completed") return null;
+  const keep =
+    event.type === "agent.tool.completed"
+      ? ["name", "executionId", "outcome"]
+      : ["name", "executionId"];
+  return {
+    ...event,
+    payload: Object.fromEntries(
+      keep.filter((key) => key in event.payload).map((key) => [key, event.payload[key]]),
+    ),
+  };
+}
+
+/**
  * A background run's chatter stays off the transcript: no starts, progress, steps,
  * or final text. An open thread still receives the state it needs to answer without
  * a reload — waiting input, computer takeover, and terminal run events — plus the
