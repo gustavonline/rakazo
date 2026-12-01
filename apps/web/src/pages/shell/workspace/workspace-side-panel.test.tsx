@@ -239,6 +239,32 @@ describe("the Web tab", () => {
     expect(q('[data-testid="workspace-tab-web-1"]')?.textContent).toContain("notion.so");
   });
 
+  it("keeps an open page mounted while another tab is in front, until its tab closes", () => {
+    render();
+    act(() => api.toggle());
+    act(() => api.openSurface("web", "paper.example"));
+    act(() => api.openSurface("web", "docs.example"));
+    const paper = q('[data-testid="workspace-web-pane-web-1"] iframe')!;
+    const docs = q('[data-testid="workspace-web-pane-web-2"] iframe')!;
+    expect(paper.getAttribute("src")).toBe("https://paper.example/");
+    // Only the tab in front shows; the other page is hidden, not unloaded.
+    expect(q('[data-testid="workspace-web-pane-web-1"]')?.hidden).toBe(true);
+    expect(q('[data-testid="workspace-web-pane-web-2"]')?.hidden).toBe(false);
+    click(q('[data-testid="workspace-tab-computer"] [role="tab"]'));
+    expect(q('[data-testid="live-computer"]')).not.toBeNull();
+    expect(q('[data-testid="workspace-web-pane-web-1"]')?.hidden).toBe(true);
+    expect(q('[data-testid="workspace-web-pane-web-2"]')?.hidden).toBe(true);
+    click(q('[data-testid="workspace-tab-web-1"] [role="tab"]'));
+    expect(q('[data-testid="workspace-web-pane-web-1"]')?.hidden).toBe(false);
+    // The very same frames: switching tabs never reloads a page.
+    expect(q('[data-testid="workspace-web-pane-web-1"] iframe')).toBe(paper);
+    expect(q('[data-testid="workspace-web-pane-web-2"] iframe')).toBe(docs);
+    expect(paper.isConnected && docs.isConnected).toBe(true);
+    click(q('button[aria-label="Close docs.example"]'));
+    expect(docs.isConnected).toBe(false);
+    expect(q('[data-testid="workspace-web-pane-web-1"] iframe')).toBe(paper);
+  });
+
   it("never gives a page from the app's own origin its origin back", () => {
     expect(webPreviewSandbox("https://app.example/x", "https://app.example")).not.toContain(
       "allow-same-origin",

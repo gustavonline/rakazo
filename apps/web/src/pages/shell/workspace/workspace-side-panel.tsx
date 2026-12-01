@@ -179,16 +179,25 @@ export function WorkspaceSidePanel({
                 {t`Opening ${botName}'s computer…`}
               </div>
             ))
-          ) : active.kind === "web" ? (
-            <WebPreviewTab
-              key={active.id}
-              url={active.url}
-              onNavigate={(url) => panel.navigate(active.id, url)}
-            />
-          ) : (
+          ) : active.kind === "web" ? null : (
             <div className="rk-scroll min-h-0 flex-1 overflow-y-auto px-5 pt-3.5 pb-[17px]">
               <PagesList botId={botId} />
             </div>
+          )}
+          {/* Web tabs stay mounted while another tab is in front, so a page keeps its state (an
+              open canvas, a half-filled form) across tab switches. One unmounts only when its tab
+              closes or the panel shows another bot. */}
+          {panel.tabs.tabs.map((tab) =>
+            tab.kind === "web" ? (
+              <div
+                key={`${botId}:${tab.id}`}
+                data-testid={`workspace-web-pane-${tab.id}`}
+                hidden={tab.id !== active?.id}
+                className={tab.id === active?.id ? "flex min-h-0 flex-1 flex-col" : "hidden"}
+              >
+                <WebPreviewTab url={tab.url} onNavigate={(url) => panel.navigate(tab.id, url)} />
+              </div>
+            ) : null,
           )}
         </div>
       </div>
