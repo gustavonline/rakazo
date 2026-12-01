@@ -284,6 +284,103 @@ describe("acpAgentRuntime", () => {
     expect(progressReminderDue).not.toHaveBeenCalled();
   });
 
+  it("hands a message sent mid-turn to the agent in the next tool result, once", async () => {
+    const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
+    const threadId = `thread-${randomUUID()}`;
+    const claimSteering = vi
+      .fn()
+      .mockResolvedValueOnce([
+        { id: "steer-1", messageId: "m2", text: "Use Celsius please", origin: "user" },
+      ])
+      .mockResolvedValue([]);
+    const first = await collect(
+      runtime,
+      request({ threadId, prompt: "What is the weather?", sourceMessageId: "m1", claimSteering }),
+    );
+
+    expect(first.error).toBeUndefined();
+    expect(claimSteering).toHaveBeenCalledWith([]);
+    const result = recorded().find((event) => event.type === "tool_result")?.result as {
+      content: Array<{ type: string; text?: string }>;
+    };
+    expect(result.content[0]?.text).toBe('{"forecast":"sunny"}');
+    const steeringNote = result.content[1]?.text ?? "";
+    expect(steeringNote).toContain("<messages_while_working>");
+    expect(steeringNote).toContain("Not part of this tool's result");
+    expect(steeringNote).toContain(
+      "The person sent this while you were working:\n\nUse Celsius please",
+    );
+    expect(first.events).toContainEqual({ type: "steered", fromRunUser: true });
+    const types = first.events.map((event) => event.type);
+    expect(types.indexOf("steered")).toBeGreaterThan(types.indexOf("tool"));
+
+    // The session has the message now: the next turn does not send it again.
+    await collect(
+      runtime,
+      request({
+        threadId,
+        sourceMessageId: "m4",
+        history: [
+          { id: "m1", role: "user", content: "What is the weather?" },
+          { id: "m2", role: "user", content: "Use Celsius please" },
+          { id: "m3", role: "assistant", content: "It is sunny." },
+        ],
+        prompt: "thanks",
+        claimSteering: vi.fn().mockResolvedValue([]),
+      }),
+    );
+    expect(promptText()).not.toContain("Use Celsius please");
+  });
+
+  it("labels a mid-turn message from someone else by where it came from", async () => {
+    const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
+    const claimSteering = vi
+      .fn()
+      .mockResolvedValueOnce([
+        { id: "steer-1", messageId: "m2", text: "Status?", origin: "member" },
+      ])
+      .mockResolvedValue([]);
+    const { events } = await collect(
+      runtime,
+      request({ prompt: "What is the weather?", claimSteering }),
+    );
+    const result = recorded().find((event) => event.type === "tool_result")?.result as {
+      content: Array<{ text?: string }>;
+    };
+    expect(result.content[1]?.text).toContain(
+      "A message arrived from another member of this chat while you were working:\n\nStatus?",
+    );
+    expect(events).toContainEqual({ type: "steered", fromRunUser: false });
+  });
+
+  it("claims but does not resend a message the session already has", async () => {
+    const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
+    const claimSteering = vi
+      .fn()
+      .mockResolvedValueOnce([
+        { id: "steer-1", messageId: "m1", text: "What is the weather?", origin: "user" },
+      ])
+      .mockResolvedValue([]);
+    const { events } = await collect(
+      runtime,
+      request({ prompt: "What is the weather?", sourceMessageId: "m1", claimSteering }),
+    );
+    const result = recorded().find((event) => event.type === "tool_result")?.result as {
+      content: unknown[];
+    };
+    expect(result.content).toHaveLength(1);
+    expect(events.some((event) => event.type === "steered")).toBe(false);
+  });
+
+  it("claims nothing after a tool that paused the turn", async () => {
+    const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
+    const claimSteering = vi
+      .fn()
+      .mockResolvedValue([{ id: "steer-1", messageId: "m2", text: "x", origin: "user" }]);
+    await collect(runtime, request({ prompt: "Send a note", claimSteering }));
+    expect(claimSteering).not.toHaveBeenCalled();
+  });
+
   it("starts a new session with the chat so far, and continues it with only what is new", async () => {
     const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
     const threadId = `thread-${randomUUID()}`;

@@ -1,3 +1,5 @@
+import { automated } from "../../messaging/automated-messages.prompt.js";
+
 /** How a message the bot itself wrote is labeled when the chat is replayed to a new session. */
 export const OWN_SPEAKER = "You";
 /** How a person's message is labeled when nothing names them. */
@@ -44,3 +46,12 @@ export function unknownToolText(name: string): string {
 
 /** Introduces claimed steering messages delivered alongside this turn's prompt. */
 export const STEERING_CONTEXT_HEADER = "Additional user context:";
+
+/**
+ * Messages that arrived while the bot worked ride on the next tool result, the only place the
+ * CLI reads from Rakazo between its steps. Labelled so the model takes them as messages, not as
+ * output of the tool.
+ */
+export function toolResultSteering(messages: readonly string[]): string {
+  return `<messages_while_working>\n${automated("Not part of this tool's result: new messages arrived in the chat while you were working.")}\n\n${messages.join("\n\n")}\n</messages_while_working>`;
+}

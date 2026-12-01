@@ -27,6 +27,20 @@ function speakerOf(item: AgentRunRequest["history"][number]): string {
  * The images of a message the session has not been sent yet, recorded as sent from now on. Known
  * by their bytes, so one that loads later is sent whatever its place among the message's images.
  */
+/**
+ * Records a message handed to the session mid-turn, in a tool result, as one the session has seen,
+ * so the next turn does not send it again. Returns the images it still has to send.
+ */
+export function steeredIntoSession(
+  session: AgentSession,
+  messageId: string,
+  images: readonly AgentInputImage[],
+  withImages: boolean,
+): AgentInputImage[] {
+  session.seen.add(messageId);
+  return withImages ? unsentImages(session, messageId, images) : [];
+}
+
 function unsentImages(
   session: AgentSession,
   id: string,

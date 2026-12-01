@@ -8,9 +8,11 @@ import { validateToolArguments } from "@earendil-works/pi-ai";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type {
   AdapterContext,
+  AgentInputImage,
   AgentRunRequest,
   AgentRuntime,
   AgentRuntimeEvent,
+  AgentSteeringMessage,
 } from "@rakazo/adapter-kit";
 import { abortableDelay, pollUntil, STEERING_CONTINUATION_PROMPT } from "@rakazo/core";
 import { bestEffort, getLogger } from "@rakazo/logging";
@@ -19,7 +21,13 @@ import { cliEnv, privateFolder } from "../../cli-models/cli-process.js";
 import type { PersonalCliAccessCheck } from "../../cli-models/personal-access.js";
 import { deliverFinishedShells } from "../../computers/sandbox/shell-command-stream.js";
 import { agentCliModelSeesImages } from "../../models/model-vision.js";
+import {
+  midTaskMessageFromPrompt,
+  midTaskMessagePrompt,
+} from "../../runs/assembly/run-replies.prompt.js";
+import { neutralizeSpeakerLabels } from "../context/history-speakers.js";
 import { sanitizeSensitiveText } from "../pi/pi-runtime-errors.js";
+import { speakerText } from "../pi/pi-runtime-history.js";
 import { modelStreamIdleTimeoutMs } from "../pi/pi-runtime-limits.js";
 import { createRuntimeModels } from "../pi/pi-runtime-models.js";
 import { COMPUTER_MODE_TOOLS } from "../pi/tools/pi-runtime-computer-mode.js";
@@ -47,8 +55,8 @@ import {
   sessionKey,
   takeReplyElsewhere,
 } from "./acp-sessions.js";
-import { contentHash, turnText } from "./acp-turn.js";
-import { unknownToolText } from "./acp-turn.prompt.js";
+import { contentHash, steeredIntoSession, turnText } from "./acp-turn.js";
+import { toolResultSteering, unknownToolText } from "./acp-turn.prompt.js";
 
 /** The MCP server name the CLI sees Rakazo's tools under. */
 export const ACP_TOOL_SERVER = "rakazo";
@@ -246,6 +254,10 @@ async function runAcpTurn(
   /** The CLI reported something about the new message, so it has it. */
   let promptHeard = false;
   let violation: Error | undefined;
+  /** The session this turn prompts, once open: messages handed over mid-turn are recorded in it. */
+  let steeringSession: AgentSession | undefined;
+  /** Whether messages handed over mid-turn bring their images, as the turn's own message does. */
+  let steeringImages = false;
   /** How the CLI removes a session, where it can. */
   let endSession: string | undefined;
   const cancelTurn = () => {
@@ -280,6 +292,56 @@ async function runAcpTurn(
     let afterTool = false;
     let thinking = false;
     let replaying = false;
+
+    // Messages sent while the CLI works reach it in the next tool result: the CLI owns its loop, so
+    // a finished tool call is the step boundary Rakazo has, as a model request is in Pi.
+    const seenSteeringIds: string[] = [];
+    const claimMidTurnSteering = async (): Promise<
+      { text: string; images: AgentInputImage[] } | undefined
+    > => {
+      if (
+        !request.claimSteering ||
+        !steeringSession ||
+        signal.aborted ||
+        cancelled ||
+        host.pausePending ||
+        terminatedReply !== undefined ||
+        toolBudget.exceeded
+      ) {
+        return undefined;
+      }
+      const claimed = await request.claimSteering([...seenSteeringIds]);
+      seenSteeringIds.push(...claimed.map((item) => item.id));
+      // A message the session already has, in this turn's prompt or from an earlier attempt of the
+      // run, is claimed but not sent again.
+      const session = steeringSession;
+      const steering = claimed.filter((item) => !session.seen.has(item.messageId));
+      if (steering.length === 0) return undefined;
+      const images: AgentInputImage[] = [];
+      for (const item of steering) {
+        images.push(
+          ...steeredIntoSession(session, item.messageId, item.images ?? [], steeringImages),
+        );
+      }
+      // In a group the person's messages carry the same label as their history and prompt.
+      const steeringText = (item: AgentSteeringMessage) =>
+        !request.promptSpeaker
+          ? item.text
+          : item.origin === "user"
+            ? speakerText(request.promptSpeaker, item.text)
+            : neutralizeSpeakerLabels(item.text);
+      const canMessageUser = request.tools.some((tool) => tool.name === "message_user");
+      const text = toolResultSteering(
+        steering.map((item) =>
+          item.origin === "user"
+            ? midTaskMessagePrompt(steeringText(item), canMessageUser)
+            : midTaskMessageFromPrompt(steeringText(item), item.origin),
+        ),
+      );
+      // Ordered with the turn's other events, so the run treats it as a turn boundary.
+      push({ type: "steered", fromRunUser: steering.some((item) => item.origin === "user") });
+      return { text, images };
+    };
 
     // One call at a time, as Rakazo's tools expect where one call can change what the next acts on
     // or pause the turn.
@@ -320,13 +382,23 @@ async function runAcpTurn(
         if (isTerminatingReplyResult(result)) {
           terminatedReply = terminatingReplyText(result) ?? terminatedReply;
         }
-        // The CLI owns its loop, so the silent-step reminder rides on the tool result, the one
-        // place it reads from Rakazo between steps.
+        // Mid-task messages first, as Pi does; the silent-step reminder only when none came, since
+        // asking for it uses it up. The CLI owns its loop, so both ride on the tool result.
+        const steered = await claimMidTurnSteering();
         const reminder =
-          signal.aborted || cancelled || host.pausePending || terminatedReply !== undefined
+          steered ||
+          signal.aborted ||
+          cancelled ||
+          host.pausePending ||
+          terminatedReply !== undefined ||
+          toolBudget.exceeded
             ? undefined
             : request.progressReminderDue?.();
-        return toolResult(result, [finished, reminder].filter(Boolean).join("\n\n") || undefined);
+        return toolResult(
+          result,
+          [finished, steered?.text, reminder].filter(Boolean).join("\n\n") || undefined,
+          steered?.images,
+        );
       } catch (error) {
         return errorResult(
           sanitizeSensitiveText(error instanceof Error ? error.message : String(error)),
@@ -566,6 +638,11 @@ async function runAcpTurn(
       seesImages && takesImages,
       initialSteering,
     );
+    steeringSession = current;
+    steeringImages = seesImages && takesImages;
+    // The turn-start claim's rows are bound to this run already; the first tool call must not
+    // claim them a second time.
+    seenSteeringIds.push(...initialSteering.map((item) => item.id));
     if (turn.leftOut) {
       getLogger().warn("The agent CLI does not take images; the message's images were left out", {
         agent: descriptor.id,
@@ -892,7 +969,11 @@ function errorResult(text: string): CallToolResult {
   return { isError: true, content: [{ type: "text", text }] };
 }
 
-function toolResult(result: AgentToolResult<unknown>, finishedShells?: string): CallToolResult {
+function toolResult(
+  result: AgentToolResult<unknown>,
+  finishedShells?: string,
+  images: readonly AgentInputImage[] = [],
+): CallToolResult {
   const content: CallToolResult["content"] = [];
   for (const part of result?.content ?? []) {
     if (part.type === "text") content.push({ type: "text", text: part.text });
@@ -901,6 +982,13 @@ function toolResult(result: AgentToolResult<unknown>, finishedShells?: string): 
     }
   }
   if (finishedShells) content.push({ type: "text", text: finishedShells });
+  for (const image of images) {
+    content.push({
+      type: "image",
+      data: Buffer.from(image.data).toString("base64"),
+      mimeType: image.mimeType,
+    });
+  }
   const details = result?.details as { error?: unknown; isError?: unknown } | undefined;
   return {
     content: content.length ? content : [{ type: "text", text: "ok" }],
