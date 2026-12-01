@@ -313,13 +313,17 @@ export async function sendQueuedNow(
     userId: actor.userId,
   });
   if (result.status !== "sent") return { status: result.status };
-  await finishThreadStop(deps, actor, target, {
-    runIds: [result.cancelledRunId],
-    computers: result.computers,
-    leases: result.leases,
-    eventSeq: result.eventSeq,
-    stoppedHelpers: [],
-  });
-  await wakeRun(deps.jobs, result.continuationRunId);
+  try {
+    await finishThreadStop(deps, actor, target, {
+      runIds: [result.cancelledRunId],
+      computers: result.computers,
+      leases: result.leases,
+      eventSeq: result.eventSeq,
+      stoppedHelpers: [],
+    });
+  } finally {
+    // A failed teardown must not leave the new turn asleep until the reconciler finds it.
+    await wakeRun(deps.jobs, result.continuationRunId);
+  }
   return { status: "sent" };
 }

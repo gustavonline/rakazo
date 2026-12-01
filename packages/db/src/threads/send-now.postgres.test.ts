@@ -95,11 +95,15 @@ describePostgres("Send now (PostgreSQL)", () => {
 
   async function queued(
     holdingRunId: string | null,
-    { messageId, originTrigger }: { messageId?: string; originTrigger?: string } = {},
+    {
+      messageId,
+      originTrigger,
+      author = userId,
+    }: { messageId?: string; originTrigger?: string; author?: string } = {},
   ) {
     const id = messageId ?? (await userMessage()).id;
     return system.steeringMessage.create({
-      data: { messageId: id, botId, userId, runId: holdingRunId, originTrigger },
+      data: { messageId: id, botId, userId: author, runId: holdingRunId, originTrigger },
     });
   }
 
@@ -236,6 +240,32 @@ describePostgres("Send now (PostgreSQL)", () => {
     });
     const after = await system.run.findUniqueOrThrow({ where: { id: working.id } });
     expect(after.status).toBe("running");
+  });
+
+  it("answers the presser's message, not another member's that waited longer (Fable 5b-M1)", async () => {
+    const working = await run("running");
+    const other = await queued(null, { author: `other-${randomUUID()}` });
+    const mine = await queued(null);
+
+    const result = await sendSteeringNow(system, input());
+
+    expect(result.status).toBe("sent");
+    if (result.status !== "sent") return;
+    const continuation = await system.run.findUniqueOrThrow({
+      where: { id: result.continuationRunId },
+      select: { userId: true, sourceMessageId: true },
+    });
+    expect(continuation).toEqual({ userId, sourceMessageId: mine.messageId });
+    const rows = new Map(
+      (await system.steeringMessage.findMany({ where: { id: { in: [other.id, mine.id] } } })).map(
+        (row) => [row.id, row.runId],
+      ),
+    );
+    expect(rows.get(mine.id)).toBe(result.continuationRunId);
+    // The other member's message waits for its own turn after this one.
+    expect(rows.get(other.id)).toBeNull();
+    const after = await system.run.findUniqueOrThrow({ where: { id: working.id } });
+    expect(after.status).toBe("cancelled");
   });
 
   it("does not cut the turn off for messages from a webhook or a routine", async () => {

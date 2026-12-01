@@ -112,8 +112,11 @@ export async function sendSteeringNowInTransaction(
     payload: {},
   });
   await tx.event.deleteMany({ where: { ...transientRunEventsWhere(), runId: holding.id } });
-  const continuationRunId = await createPendingSteeringRun(tx, input, { interrupted: true });
-  // Another run still holds the chat: undo the stop, the messages wait.
+  const continuationRunId = await createPendingSteeringRun(tx, input, {
+    interrupted: true,
+    userId: input.userId,
+  });
+  // Another run still holds the chat, or none of the presser's messages wait: undo the stop.
   if (!continuationRunId) throw new SendNowRolledBack("busy_elsewhere");
   return {
     status: "sent",

@@ -360,8 +360,15 @@ export async function settleFailedRunSteering(
 export async function createPendingSteeringRun(
   tx: Prisma.TransactionClient,
   input: { spaceId: string; threadId: string; botId: string },
-  /** "Send now" cut the previous turn off: its prompt says that work is unfinished. */
-  options: { interrupted?: boolean } = {},
+  options: {
+    /** "Send now" cut the previous turn off: its prompt says that work is unfinished. */
+    interrupted?: boolean;
+    /**
+     * Only this person's own messages from the app: "Send now" answers the presser, never
+     * another member who happens to have waited longer. With none waiting, nothing is queued.
+     */
+    userId?: string;
+  } = {},
 ): Promise<string | null> {
   const active = await tx.run.findFirst({
     where: {
@@ -387,11 +394,13 @@ export async function createPendingSteeringRun(
   // together. The app and the owner's direct line are one private conversation, answered first.
   // One sender too: the run acts with that person's accounts, and the rest get their own
   // continuation next.
-  const origin = pending.some((item) => steeringOrigin(item) === "private")
-    ? "private"
-    : steeringOrigin(pending[0]!);
-  const userId = pending.find((item) => steeringOrigin(item) === origin)!.userId;
+  const origin =
+    options.userId !== undefined || pending.some((item) => steeringOrigin(item) === "private")
+      ? "private"
+      : steeringOrigin(pending[0]!);
+  const userId = options.userId ?? pending.find((item) => steeringOrigin(item) === origin)!.userId;
   const batch = pending.filter((item) => steeringOrigin(item) === origin && item.userId === userId);
+  if (batch.length === 0) return null;
   const source = batch.at(-1)!;
   const modelPin = continuationModelPin(batch);
   const task = await tx.task.create({
