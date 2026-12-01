@@ -40,6 +40,7 @@ import { redactBlocks } from "../assembly/run-messages.js";
 import {
   completionMessageSegments,
   emptyDelegatedToolTurnShouldFail,
+  naturalSilenceByChoice,
   runAllowsSilentEmpty,
   TOOL_STEPS_WITHOUT_RESPONSE,
 } from "../assembly/run-replies.prompt.js";
@@ -140,7 +141,13 @@ export async function completeRun(ctx: RunContext) {
   await ctx.computer.checkpoint.flush();
   ctx.state.terminalCheckpointComplete = true;
 
-  const { blocks: replyBlocks, text, groupSilentEnd, notifyText } = await finalReply(ctx);
+  const {
+    blocks: replyBlocks,
+    text,
+    groupSilentEnd,
+    quietByChoice,
+    notifyText,
+  } = await finalReply(ctx);
   if (!(await renewRunLease(deps, runId, ctx.workerId, ctx.fence))) return;
   const botMessageOutcome =
     run.trigger === "bot_message"
@@ -171,6 +178,7 @@ export async function completeRun(ctx: RunContext) {
       : await quietPeerUpdateBlocks(ctx, replyBlocks);
   // An answer that could not reach its requester is the only copy, so the user hears of it.
   const marksUnread =
+    !quietByChoice &&
     (!ctx.allowSilentEmptyRun || blocks.length > 0 || reply.publishedMidTurnUserMessage) &&
     completionMarksUnread(
       run.trigger,
@@ -406,13 +414,26 @@ async function finalReply(ctx: RunContext) {
     reply.messageSegments.every((block) => block.kind === "text") &&
     (await groupSilenceStillAllowed(ctx));
   const choseNoResponse = isNoResponseReply(reply.assembled, reply.messageSegments);
+  // A Natural relay of a teammate's result or a helper's result may end silent by choice (C1, C3),
+  // and so may any run whose interim line already told the person (C2): only the exact sentinel
+  // counts, so an empty reply still keeps its fallback.
+  const silenceChoice = naturalSilenceByChoice(
+    run.trigger,
+    ctx.bot.turnAcknowledgement === true,
+    ctx.source.peerMessage,
+  );
+  const silentByChoice =
+    choseNoResponse &&
+    !groupSilentEnd &&
+    !ctx.state.handedOff &&
+    (silenceChoice !== null || reply.publishedMidTurnUserMessage);
   // A stored message without an intent is a request, as in dropShownParagraphs.
   const peerIntent = ctx.source.peerMessage
     ? (ctx.source.peerMessage.intent ?? "request")
     : undefined;
   const silentReply = groupSilentEnd
     ? { assembled: "", blocks: [] }
-    : ctx.allowSilentEmptyRun || ctx.groupReplyOptional
+    : ctx.allowSilentEmptyRun || ctx.groupReplyOptional || silentByChoice
       ? stripNoResponseReply(reply.assembled, reply.messageSegments)
       : (peerIntent === "request" || peerIntent === "question") &&
           !reply.publishedMidTurnUserMessage
@@ -435,7 +456,8 @@ async function finalReply(ctx: RunContext) {
       allowSilentEmpty:
         (ctx.allowSilentEmptyRun && !keepsPeerUpdate) ||
         reply.publishedMidTurnUserMessage ||
-        groupSilentEnd,
+        groupSilentEnd ||
+        silentByChoice,
       emptyResponseText: ctx.emptyResponseText,
       suppressOutput: ctx.state.handedOff || isBackgroundRunTrigger(run.trigger),
       skipEmptyFallback: reply.publishedTerminalSubagent || reply.publishedMidTurnUserMessage,
@@ -467,7 +489,13 @@ async function finalReply(ctx: RunContext) {
   // unread mark use the latest line they saw.
   const shownText =
     emptiedByRepeat && !text ? redactSecrets(reply.midTurnUserTexts.at(-1) ?? "", ctx.secrets) : "";
-  return { blocks, text, groupSilentEnd, notifyText: text || shownText };
+  // Silent by choice without any line to the person: no bubble of words, no unread, no push.
+  const quietByChoice =
+    silentByChoice &&
+    silenceChoice !== null &&
+    !reply.publishedMidTurnUserMessage &&
+    !blocks.some((block) => block.kind === "text");
+  return { blocks, text, groupSilentEnd, quietByChoice, notifyText: text || shownText };
 }
 
 // Last, and never fatal: the run is already finalized, so a failure here must not reach

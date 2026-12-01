@@ -90,6 +90,12 @@ export function promptVersionParts() {
         turnAcknowledgement: true,
         peerMessage: { intent: "fyi" },
       }),
+      runReplyGuidance("bot_message", "chat", {
+        turnAcknowledgement: true,
+        peerMessage: { intent: "result", repliesToRequest: true },
+      }),
+      runReplyGuidance("helper_result", "chat", { turnAcknowledgement: true }),
+      runReplyGuidance("helper_result", "messages", { turnAcknowledgement: true }),
     ],
     replyQuote: messageToAgentHistoryText({
       id: "m2",

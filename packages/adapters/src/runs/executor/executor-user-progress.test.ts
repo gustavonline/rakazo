@@ -3053,3 +3053,97 @@ describe("the natural turn style (turnAcknowledgement)", () => {
     expect(sentTexts(reaction.messages)).not.toContain(notes[0]);
   });
 });
+
+describe("Natural replies: silence by choice (comms audit C1-C3)", () => {
+  const completionPushes = () =>
+    vi.mocked(notifyRun).mock.calls.filter(([, , message]) => message.kind === "completion");
+  const textOf = (blocks: MessageBlock[]) =>
+    blocks
+      .filter((block) => block.kind === "text")
+      .map((block) => block.text)
+      .join("");
+
+  it("ends a teammate's result to its own request quietly on an exact NO_RESPONSE (C1)", async () => {
+    vi.mocked(notifyRun).mockClear();
+    const result = await runTurn("NO_RESPONSE", true, "", [], "result", {
+      trigger: "bot_message",
+      repliesToRequest: true,
+      turnAcknowledgement: true,
+    });
+    const call = result.finalizeRun.mock.calls[0]![0];
+    expect(result.finalizeRun).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: "completed" }),
+    );
+    expect(textOf(call.blocks)).toBe("");
+    expect(call.blocks.some((block) => block.kind === "text")).toBe(false);
+    expect(call.markUnread).toBe(false);
+    expect(result.messages).toEqual([]);
+    expect(completionPushes()).toEqual([]);
+  });
+
+  it("keeps the relayed update when the reply is empty instead of the sentinel (C1)", async () => {
+    const result = await runTurn("", true, "", [], "result", {
+      trigger: "bot_message",
+      repliesToRequest: true,
+      turnAcknowledgement: true,
+    });
+    const call = result.finalizeRun.mock.calls[0]![0];
+    expect(textOf(call.blocks)).toBe("Update from Caller: Look again");
+    expect(call.markUnread).toBe(true);
+  });
+
+  it("keeps the old relay for a bot without Natural replies (C1)", async () => {
+    const result = await runTurn("NO_RESPONSE", true, "", [], "result", {
+      trigger: "bot_message",
+      repliesToRequest: true,
+    });
+    const call = result.finalizeRun.mock.calls[0]![0];
+    expect(call.blocks.some((block) => block.kind === "text")).toBe(true);
+    expect(call.markUnread).toBe(true);
+  });
+
+  it("ends a helper's result quietly when the bot passes it on (C3)", async () => {
+    vi.mocked(notifyRun).mockClear();
+    const result = await runTurn("NO_RESPONSE", false, "", [], "request", {
+      trigger: "helper_result",
+      turnAcknowledgement: true,
+    });
+    const call = result.finalizeRun.mock.calls[0]![0];
+    expect(result.finalizeRun).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: "completed" }),
+    );
+    expect(call.blocks.some((block) => block.kind === "text")).toBe(false);
+    expect(call.markUnread).toBe(false);
+    expect(completionPushes()).toEqual([]);
+  });
+
+  it("never posts a helper-result run's text between steps as its own message (C3)", async () => {
+    const result = await runTurn(
+      "Forwarded.",
+      false,
+      ["Fable says FIX_FIRST; passing it to Developer."],
+      [],
+      "request",
+      {
+        trigger: "helper_result",
+        turnAcknowledgement: true,
+        // Old enough that a promoting run would post the line.
+        startedAt: new Date(Date.now() - 5 * 60_000),
+      },
+    );
+    expect(result.messages).toEqual([]);
+  });
+
+  it("ends a kickoff quietly after its opening line, with no second bubble and no failure (C2)", async () => {
+    const opening = "Starting Fable's review of the branch; it reports back to me.";
+    const result = await runTurn("NO_RESPONSE", false, [opening], [], "fyi", {
+      turnAcknowledgement: true,
+    });
+    const call = result.finalizeRun.mock.calls[0]![0];
+    expect(result.finalizeRun).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: "completed" }),
+    );
+    expect(result.messages.map((message) => textOf(message.blocks))).toEqual([opening]);
+    expect(call.blocks).toEqual([]);
+  });
+});

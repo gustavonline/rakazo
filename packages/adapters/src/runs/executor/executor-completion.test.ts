@@ -654,6 +654,10 @@ describe("runPromotesMidTurnNarration", () => {
   it("drops mid-turn narration in bot-to-bot runs", () => {
     expect(runPromotesMidTurnNarration("bot_message")).toBe(false);
   });
+
+  it("drops mid-turn narration when a background helper's result wakes the bot (C3)", () => {
+    expect(runPromotesMidTurnNarration("helper_result")).toBe(false);
+  });
 });
 
 describe("subagentMarksUnread", () => {
