@@ -62,7 +62,12 @@ import {
   turnText,
   unseeSteered,
 } from "./acp-turn.js";
-import { steeringKeyNote, toolResultSteering, unknownToolText } from "./acp-turn.prompt.js";
+import {
+  steeringKeyNote,
+  toolResultRakazoNote,
+  toolResultSteering,
+  unknownToolText,
+} from "./acp-turn.prompt.js";
 
 /** The MCP server name the CLI sees Rakazo's tools under. */
 export const ACP_TOOL_SERVER = "rakazo";
@@ -422,7 +427,9 @@ async function runAcpTurn(
             : request.progressReminderDue?.();
         return toolResult(
           result,
-          [finished, steered?.text, reminder].filter(Boolean).join("\n\n") || undefined,
+          [finished, steered?.text, reminder && toolResultRakazoNote(reminder, steeringKey)]
+            .filter(Boolean)
+            .join("\n\n") || undefined,
           steered?.images,
         );
       } catch (error) {
@@ -643,7 +650,17 @@ async function runAcpTurn(
     // Claim any steering messages waiting for this run (including follow-up continuations) before
     // prompting the CLI, matching PiRuntime so `discardAnsweredSteering` clears them on reply
     // instead of re-queueing an endless loop of follow-up runs.
-    const initialSteering = request.claimSteering ? await request.claimSteering([]) : [];
+    // A failed claim must not fail the turn before its prompt is sent: the messages stay queued,
+    // and the first tool call or the next turn picks them up.
+    const initialSteering = request.claimSteering
+      ? await request.claimSteering([]).catch((error: unknown) => {
+          getLogger().warn("Could not hand waiting messages to the agent CLI at turn start", {
+            agent: descriptor.id,
+            error: sanitizeSensitiveText(error instanceof Error ? error.message : String(error)),
+          });
+          return [];
+        })
+      : [];
 
     const fresh = !session;
     const current: AgentSession = session ?? {
@@ -665,7 +682,9 @@ async function runAcpTurn(
       initialSteering,
     );
     // Named in the prompt itself: a resumed CLI session may not apply the system prompt again.
-    if (request.claimSteering) appendPromptText(turn.blocks, steeringKeyNote(steeringKey));
+    // Also with only the reminder on: it rides on a tool result too, in its own keyed block.
+    if (request.claimSteering || request.progressReminderDue)
+      appendPromptText(turn.blocks, steeringKeyNote(steeringKey));
     steeringSession = current;
     steeringImages = seesImages && takesImages;
     // The turn-start claim's rows are bound to this run already; the first tool call must not
