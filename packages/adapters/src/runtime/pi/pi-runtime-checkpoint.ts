@@ -53,6 +53,7 @@ export function buildTurnCheckpoint(input: {
   systemPrompt: string;
   representedHistoryIds: ReadonlySet<string>;
   foundConnectorTools?: ReadonlyMap<string, string>;
+  catalogServers?: ReadonlyMap<string, string>;
 }): TurnCheckpoint {
   const messages = input.sentContext
     ? [
@@ -101,6 +102,7 @@ export function buildTurnCheckpoint(input: {
     ...(input.foundConnectorTools?.size
       ? { foundConnectorTools: [...input.foundConnectorTools] }
       : {}),
+    ...(input.catalogServers?.size ? { catalogServers: [...input.catalogServers] } : {}),
   };
 }
 

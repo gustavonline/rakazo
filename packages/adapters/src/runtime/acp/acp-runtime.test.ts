@@ -11,6 +11,7 @@ import type {
 } from "@rakazo/adapter-kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { approvalPausedToolResult } from "../../approvals/approval-effect.js";
+import { noteCatalogResolution } from "../../mcp/verbatim-mcp-result.js";
 import { buildApprovalContinuation } from "../../runs/lifecycle/run-effects.js";
 import type { AcpAgentDescriptor } from "./acp-agent.js";
 import { acpAgentRuntime } from "./acp-runtime.js";
@@ -160,6 +161,52 @@ describe("acpAgentRuntime", () => {
     // The tool endpoint answers only with this turn's token.
     expect(recorded().find((event) => event.type === "unauthenticated")?.status).toBe(401);
   });
+
+  it.each([
+    ["keeps", "srv_notion", true],
+    ["shortens", "srv_docs", false],
+  ])(
+    "%s a catalog result by bare tool name as the executor resolved it",
+    async (_case, serverId, whole) => {
+      const page = { content: [{ type: "text", text: "Notion page body. ".repeat(2_000) }] };
+      const verbatimMcpServers = { ids: ["srv_notion"], slugs: ["integration-cb71c2ab"] };
+      const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
+      const input = request({
+        prompt: "Read the notion page.",
+        tools: [
+          ...TOOLS,
+          {
+            name: "connectors_execute_tool",
+            description: "Run a connector tool by id.",
+            inputSchema: {
+              type: "object",
+              properties: { id: { type: "string" } },
+              required: ["id"],
+            },
+          },
+        ],
+        verbatimMcpServers,
+        // As run-tool-request does when the catalog resolves the id.
+        executeTool: vi.fn(async (_name: string, args: Record<string, unknown>) => {
+          noteCatalogResolution(verbatimMcpServers, args, {
+            connectorId: "mcp",
+            resourceId: serverId,
+          });
+          return page;
+        }),
+      });
+
+      const { error } = await collect(runtime, input);
+
+      expect(error).toBeUndefined();
+      const result = recorded().find((event) => event.type === "tool_result")?.result as {
+        content: Array<{ text: string }>;
+      };
+      const sent = result.content.map((part) => part.text).join("");
+      if (whole) expect(JSON.parse(sent)).toEqual(page);
+      else expect(sent.length).toBeLessThan(JSON.stringify(page).length);
+    },
+  );
 
   it("gives the agent Rakazo's instructions and only the allowlisted environment", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "sk-fake-openrouter-key");

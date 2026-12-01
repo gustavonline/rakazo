@@ -110,7 +110,7 @@ describe("serializeToolResult", () => {
       expect(shortened.length).toBeLessThan(JSON.stringify(page).length);
       const whole = serializeToolResult(page, strategy, "connectors_execute_tool", args, {
         ...servers,
-        resolvedCatalogIds: ["notion-fetch"],
+        resolvedCatalogIds: new Map([["notion-fetch", "srv_notion"]]),
       });
       expect(JSON.parse(whole)).toEqual(page);
     },

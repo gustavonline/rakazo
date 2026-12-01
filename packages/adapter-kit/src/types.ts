@@ -718,14 +718,16 @@ export interface AgentRunRequest {
   /**
    * MCP servers that must return tool results whole. Direct tools match `slugs`
    * (`mcp__<slug>__<tool>`); catalog calls match `ids` (`<server id>:<tool>`).
-   * `resolvedCatalogIds` holds the other catalog ids this run resolved to one of these servers,
-   * such as a bare tool name or one qualified by the server's name; the run adds them as it
-   * resolves calls.
+   * `resolvedCatalogIds` maps each catalog id the chat resolved to an MCP server (any server) to
+   * that server's id, so a bare tool name or one qualified by the server's name matches too. The
+   * run's tools add to it as they resolve calls and the runtime reads it through this same object,
+   * so it must be passed on by reference, never copied. Earlier turns and a paused turn's
+   * checkpoint seed it.
    */
   verbatimMcpServers?: {
     ids: readonly string[];
     slugs: readonly string[];
-    resolvedCatalogIds?: string[];
+    resolvedCatalogIds?: Map<string, string>;
   };
   /** Exclusive workflow cost bucket; retrieval tool turns are detected for answer calls. */
   usageOperationKind?: UsageOperationKind;

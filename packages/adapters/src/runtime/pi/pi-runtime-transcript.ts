@@ -17,6 +17,11 @@ interface TurnTranscript {
   messages: Message[];
   /** Which message is the person's prompt, and the history message it was sent for. */
   prompt?: { at: number; id: string };
+  /**
+   * The MCP server each catalog id the turn called resolved to, so a later turn can tell whether
+   * its result is one to keep whole. Never sent to the model.
+   */
+  catalogServers?: [id: string, serverId: string][];
 }
 
 /** Larger turns are replayed from the stored reply instead; history is read on every run. */
@@ -65,6 +70,7 @@ export function captureTurnTranscript(
   reply: Message | undefined,
   represents: readonly string[],
   promptId?: string,
+  catalogServers?: (messages: readonly Message[]) => [id: string, serverId: string][],
 ): string | undefined {
   if (!sent || reply?.role !== "assistant" || reply.stopReason !== "stop") return undefined;
   if (reply.content.some((part) => part.type === "toolCall")) return undefined;
@@ -85,11 +91,13 @@ export function captureTurnTranscript(
       typeof message.content !== "string" && message.content.some((part) => part.type === "image"),
   );
   if (hasImage) return undefined;
+  const resolved = catalogServers?.(messages) ?? [];
   const transcript: TurnTranscript = {
     version: 1,
     represents: [...represents],
     messages,
     ...(promptId ? { prompt: { at: promptAt - start, id: promptId } } : {}),
+    ...(resolved.length ? { catalogServers: resolved } : {}),
   };
   const serialized = JSON.stringify(transcript);
   return serialized.length > MAX_TRANSCRIPT_CHARS ? undefined : serialized;
@@ -135,9 +143,10 @@ const StoredTurnSchema = z.object({
     .min(2)
     .refine((messages) => messages.at(-1)?.role === "assistant"),
   prompt: z.object({ at: z.number().int().nonnegative(), id: z.string() }).optional(),
+  catalogServers: z.array(z.tuple([z.string(), z.string()])).optional(),
 });
 
-type StoredTurn = Pick<TurnTranscript, "represents" | "messages" | "prompt">;
+type StoredTurn = Pick<TurnTranscript, "represents" | "messages" | "prompt" | "catalogServers">;
 
 /** A stored turn's messages and the history it stands for, or none when it cannot be read. */
 export function readTurnTranscript(serialized: string | undefined): StoredTurn | undefined {
@@ -153,6 +162,7 @@ export function readTurnTranscript(serialized: string | undefined): StoredTurn |
         represents: parsed.data.represents,
         messages: parsed.data.messages as unknown as Message[],
         ...(parsed.data.prompt ? { prompt: parsed.data.prompt } : {}),
+        ...(parsed.data.catalogServers ? { catalogServers: parsed.data.catalogServers } : {}),
       }
     : undefined;
   // The turn is rebuilt from its reply instead, as before records were kept.
@@ -239,4 +249,26 @@ export function turnTranscriptResults(serialized: string | undefined): string[] 
       ? message.content.flatMap((part) => (part.type === "text" ? [part.text] : []))
       : [],
   );
+}
+
+/**
+ * The MCP server each catalog id called in the stored turns of `history` resolved to, oldest turn
+ * first. Only turns that recorded one are read.
+ */
+export function storedCatalogServers(
+  history:
+    | ReadonlyArray<{ role?: string; speaker?: unknown; transcript?: string | null }>
+    | undefined,
+): [id: string, serverId: string][] {
+  const resolved: [id: string, serverId: string][] = [];
+  for (const entry of history ?? []) {
+    if (
+      entry.role !== "assistant" ||
+      entry.speaker ||
+      !entry.transcript?.includes('"catalogServers"')
+    )
+      continue;
+    resolved.push(...(readTurnTranscript(entry.transcript)?.catalogServers ?? []));
+  }
+  return resolved;
 }

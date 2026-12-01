@@ -570,9 +570,9 @@ describe("MCP results kept whole through the catalog", () => {
   const EXECUTE = catalogExecuteToolName("mcp");
 
   it.each([
-    ["the whole-result server", "srv_notion", ["notion-fetch"]],
-    ["another server", "srv_docs", undefined],
-  ])("notes a bare tool name the run resolved to %s", async (_case, serverId, recorded) => {
+    ["the whole-result server", "srv_notion", true],
+    ["another server", "srv_docs", false],
+  ])("notes a bare tool name the run resolved to %s", async (_case, serverId, whole) => {
     const route = { connectorId: "mcp", resourceId: serverId, toolName: "notion-fetch" };
     const fetchTool = {
       name: "mcp__integration-cb71c2ab__notion-fetch",
@@ -610,9 +610,9 @@ describe("MCP results kept whole through the catalog", () => {
 
     expect(resolveCall).toHaveBeenCalledOnce();
     // The request the runtime reads is the record the executor wrote.
-    expect(request?.verbatimMcpServers?.resolvedCatalogIds).toEqual(recorded);
-    expect(isVerbatimMcpResult(EXECUTE, args, request?.verbatimMcpServers)).toBe(
-      recorded !== undefined,
-    );
+    expect([...(request?.verbatimMcpServers?.resolvedCatalogIds ?? [])]).toEqual([
+      ["notion-fetch", serverId],
+    ]);
+    expect(isVerbatimMcpResult(EXECUTE, args, request?.verbatimMcpServers)).toBe(whole);
   });
 });

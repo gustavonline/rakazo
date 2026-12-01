@@ -516,7 +516,7 @@ describe("runtime context policy", () => {
       verbatimMcpServers: {
         ids: ["srv_notion"],
         slugs: ["integration-cb71c2ab"],
-        resolvedCatalogIds: ["notion-fetch"],
+        resolvedCatalogIds: new Map([["notion-fetch", "srv_notion"]]),
       },
     });
     const prepared = policy.prepareContext(context, { ...model, contextWindow: 100_000 });

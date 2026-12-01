@@ -33,6 +33,7 @@ import {
   uncertainEffectResult,
 } from "../../approvals/approval-effect.js";
 import { deliverFinishedShells } from "../../computers/sandbox/shell-command-stream.js";
+import { catalogResolutionsFor, seedCatalogResolutions } from "../../mcp/verbatim-mcp-result.js";
 import { withAutomatedLabels } from "../../messaging/automated-messages.js";
 import { withCloudflareAuth } from "../../models/endpoints/cloudflare-ai-gateway.js";
 import {
@@ -105,7 +106,7 @@ import {
   sameModelTarget,
   thinkingLevelFor,
 } from "./pi-runtime-models.js";
-import { captureTurnTranscript } from "./pi-runtime-transcript.js";
+import { captureTurnTranscript, storedCatalogServers } from "./pi-runtime-transcript.js";
 import type { PiSessionHandle, PiSessionRecorder } from "./pi-session.js";
 import { PiJsonlSessionRecorder } from "./pi-session.js";
 import { conversationSessionId, reliableModelStream } from "./stream/pi-runtime-stream.js";
@@ -363,6 +364,12 @@ export class PiAgentRuntime implements AgentRuntime {
           : undefined;
         if (restored?.foundConnectorTools)
           host.foundConnectorTools = new Map(restored.foundConnectorTools);
+        // Which server a bare catalog id reached in earlier turns and before a pause, so their
+        // results stay whole in history as they did in the call.
+        seedCatalogResolutions(request.verbatimMcpServers, [
+          ...storedCatalogServers(request.history),
+          ...(restored?.catalogServers ?? []),
+        ]);
         const history =
           restored?.messages ??
           toHistory(
@@ -845,6 +852,7 @@ export class PiAgentRuntime implements AgentRuntime {
             systemPrompt,
             representedHistoryIds,
             foundConnectorTools: host.foundConnectorTools,
+            catalogServers: request.verbatimMcpServers?.resolvedCatalogIds,
           });
         host.captureCheckpoint = async (toolCallId, executionId) => {
           if (!request.onCheckpoint) return;
@@ -1391,6 +1399,7 @@ export class PiAgentRuntime implements AgentRuntime {
                 terminalMessage,
                 [...turnMessageIds],
                 request.sourceMessageId,
+                (messages) => catalogResolutionsFor(request.verbatimMcpServers, messages),
               );
           if (transcript) request.onTranscript(transcript);
         }

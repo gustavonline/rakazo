@@ -28,9 +28,11 @@ function catalogCallId(args: unknown): string {
 }
 
 /**
- * Notes that this run's catalog call `args` resolved to an MCP server. The catalog also accepts a
+ * Notes which MCP server this chat's catalog call `args` resolved to. The catalog also accepts a
  * bare tool name ("notion-fetch") and one qualified by the server's name ("Notion:notion-fetch"),
- * which name no server id or slug, so only the resolution can tie them to a server.
+ * which name no server id or slug, so only the resolution can tie them to a server. The newest
+ * resolution of an id wins, so an id that later reaches a server that may be shortened is no
+ * longer kept whole.
  */
 export function noteCatalogResolution(
   servers: VerbatimMcpServers | undefined,
@@ -38,11 +40,63 @@ export function noteCatalogResolution(
   route: { connectorId?: string; resourceId?: string } | undefined,
 ): void {
   if (!servers || route?.connectorId !== "mcp" || !route.resourceId) return;
-  if (!servers.ids.includes(route.resourceId)) return;
   const id = catalogCallId(args);
   if (!id) return;
-  servers.resolvedCatalogIds ??= [];
-  if (!servers.resolvedCatalogIds.includes(id)) servers.resolvedCatalogIds.push(id);
+  servers.resolvedCatalogIds ??= new Map();
+  servers.resolvedCatalogIds.set(id, route.resourceId);
+}
+
+/**
+ * Adds resolutions recorded earlier in the chat, oldest first: earlier turns' stored records, then
+ * a paused turn's checkpoint. A later record of an id wins, and one this run made itself always
+ * does, so seeding again changes nothing.
+ */
+export function seedCatalogResolutions(
+  servers: VerbatimMcpServers | undefined,
+  resolutions: Iterable<readonly [id: string, serverId: string]> | undefined,
+): void {
+  if (!servers || !resolutions) return;
+  const latest = new Map<string, string>();
+  for (const entry of resolutions) {
+    const [id, serverId] = Array.isArray(entry) ? entry : [];
+    if (typeof id !== "string" || typeof serverId !== "string" || !id.trim() || !serverId) continue;
+    latest.delete(id.trim());
+    latest.set(id.trim(), serverId);
+  }
+  for (const [id, serverId] of latest) {
+    servers.resolvedCatalogIds ??= new Map();
+    if (!servers.resolvedCatalogIds.has(id)) servers.resolvedCatalogIds.set(id, serverId);
+  }
+}
+
+/** The recorded resolutions of the catalog ids `messages` call, to store with them. */
+export function catalogResolutionsFor(
+  servers: VerbatimMcpServers | undefined,
+  messages: readonly unknown[],
+): [id: string, serverId: string][] {
+  const recorded = servers?.resolvedCatalogIds;
+  if (!recorded?.size) return [];
+  const ids = new Set<string>();
+  for (const message of messages) {
+    const content = (message as { role?: unknown; content?: unknown }).content;
+    if ((message as { role?: unknown }).role !== "assistant" || !Array.isArray(content)) continue;
+    for (const part of content) {
+      const call = toolCallIdentity(part?.type === "toolCall" ? part : undefined);
+      const id = catalogIdOfCall(call.name, call.arguments);
+      if (id && recorded.has(id)) ids.add(id);
+    }
+  }
+  return [...ids].map((id) => [id, recorded.get(id)!]);
+}
+
+/** The catalog id a call runs through the MCP catalog, directly or through use_tool. */
+function catalogIdOfCall(name: string | undefined, args: unknown): string {
+  if (name === CATALOG_EXECUTE) return catalogCallId(args);
+  if (name !== USE_TOOL) return "";
+  const target = args && typeof args === "object" && "name" in args ? args.name : undefined;
+  return typeof target === "string" && !target.startsWith("mcp__") && target !== USE_TOOL
+    ? target.trim()
+    : "";
 }
 
 /** Matches by prefix because slugs may contain `__` and catalog calls accept several id forms. */
@@ -65,8 +119,10 @@ export function isVerbatimMcpResult(
   if (name !== CATALOG_EXECUTE) return false;
   const id = catalogCallId(args);
   if (!id) return false;
+  // How the catalog resolved the id decides, also for an id that looks like another server's.
+  const resolved = servers.resolvedCatalogIds?.get(id);
+  if (resolved !== undefined) return servers.ids.includes(resolved);
   return (
-    servers.resolvedCatalogIds?.includes(id) === true ||
     direct(id) ||
     servers.ids.some((serverId) => id.startsWith(`${serverId}:`)) ||
     servers.slugs.some((slug) =>

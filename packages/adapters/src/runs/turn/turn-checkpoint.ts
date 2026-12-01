@@ -33,6 +33,8 @@ export interface TurnCheckpoint {
   historyMessageIds?: string[];
   /** Connector tool IDs shown by find_tool and the connector that owns each one. */
   foundConnectorTools?: [id: string, connectorId: string][];
+  /** The MCP server each catalog id the turn called resolved to, for keeping results whole. */
+  catalogServers?: [id: string, serverId: string][];
   /** The instructions the saved system prompt was built from; own writes resume guarding on it. */
   ownInstructionsBaseline?: string;
   /** Executor-assigned occurrences include canonical arguments and the paused call. */

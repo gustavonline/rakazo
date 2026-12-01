@@ -7,6 +7,7 @@ import {
 } from "../../runs/turn/tool-step-calls.js";
 import { PiAgentRuntime } from "./pi-runtime.js";
 import { toHistory } from "./pi-runtime-history.js";
+import { storedCatalogServers } from "./pi-runtime-transcript.js";
 
 type Block = { type: string; cache_control?: unknown } & Record<string, unknown>;
 type Body = {
@@ -251,6 +252,25 @@ describe("stored turn safety", () => {
     expect(kept).toBeDefined();
     expect(kept).not.toContain("sk-live-1");
     expect(kept).not.toContain('"abc"');
+  });
+
+  it("keeps which server each catalog id reached, and only reads it from this bot's turns", () => {
+    const stored = JSON.stringify({
+      ...JSON.parse(turn("connectors_execute_tool", "Page text")),
+      catalogServers: [["notion-fetch", "srv_notion"]],
+    });
+    const kept = keptTurnTranscript(stored, []);
+    expect(JSON.parse(kept!).catalogServers).toEqual([["notion-fetch", "srv_notion"]]);
+    expect(
+      storedCatalogServers([
+        { role: "user", transcript: stored },
+        { role: "assistant", speaker: "Anya", transcript: stored },
+        { role: "assistant", transcript: turn("fetch_page", "Page text") },
+        { role: "assistant", transcript: '{"catalogServers": "not a turn"}' },
+        { role: "assistant", transcript: kept },
+      ]),
+    ).toEqual([["notion-fetch", "srv_notion"]]);
+    expect(storedCatalogServers(undefined)).toEqual([]);
   });
 
   it("drops reasoning that had to be cleaned, since its signature no longer matches", () => {

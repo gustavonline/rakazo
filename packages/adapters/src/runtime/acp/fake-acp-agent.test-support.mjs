@@ -2,6 +2,7 @@
 // and records what it was started with and asked, one JSON line per event, to the file named by
 // its first argument. What it does on a prompt depends on words in the prompt text:
 //   "weather"     calls the tool server's get_weather tool and replies with its result
+//   "notion"      fetches a page through connectors_execute_tool by bare tool name
 //   "note"        calls send_note, then waits to be cancelled
 //   "takeover"    calls request_takeover, then waits to be cancelled
 //   "native"      reports a call to a tool of its own
@@ -124,6 +125,18 @@ async function prompt(params) {
     update(sessionId, {
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: `Done: ${result.content[0].text}` },
+    });
+    return { stopReason: "end_turn" };
+  }
+  if (text.includes("notion")) {
+    const result = await callTool(sessionId, "connectors_execute_tool", {
+      id: "notion-fetch",
+      arguments: { id: "page-1" },
+    });
+    record({ type: "tool_result", result });
+    update(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "Read the page." },
     });
     return { stopReason: "end_turn" };
   }

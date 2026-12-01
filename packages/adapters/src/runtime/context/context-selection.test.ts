@@ -124,6 +124,53 @@ describe("bounded context selection", () => {
     expect(JSON.stringify(fitting.messages)).toContain(link);
     expect(JSON.stringify(fitting.messages)).not.toContain("Tool result truncated");
   });
+  it("drops older whole results rather than failing when only they do not fit", () => {
+    // A run that fetches page after page by bare tool name keeps each whole; the turn fails
+    // only when the newest step alone cannot fit, never because earlier ones add up.
+    const page = (n: number) => `Page ${n}. ${"Notion paragraph text. ".repeat(110)}End ${n}.`;
+    const step = (n: number) => [
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "toolCall",
+            id: `fetch-${n}`,
+            name: "connectors_execute_tool",
+            arguments: { id: "notion-fetch", arguments: { id: `page-${n}` } },
+          },
+        ],
+      },
+      {
+        role: "toolResult",
+        toolCallId: `fetch-${n}`,
+        toolName: "connectors_execute_tool",
+        content: [{ type: "text", text: page(n) }],
+      },
+    ];
+    const messages = [user("Read the four pages."), ...[1, 2, 3, 4].flatMap(step)];
+    const options = {
+      budget,
+      strategy: "retrieval" as const,
+      verbatimMcpServers: {
+        ids: ["srv_notion"],
+        slugs: ["integration-cb71c2ab"],
+        resolvedCatalogIds: new Map([["notion-fetch", "srv_notion"]]),
+      },
+    };
+    expect(estimateContextTokens(messages)).toBeGreaterThan(
+      budget.contextWindow - budget.outputReserve,
+    );
+    const selected = selectContext(messages, options);
+    const sent = JSON.stringify(selected.messages);
+    expect(sent).toContain(page(4));
+    expect(sent).not.toContain("Tool result truncated");
+    expect(selected.truncatedToolResults).toBe(0);
+    expect(selected.droppedMessages).toBeGreaterThan(0);
+    // Only a newest page that cannot fit on its own fails the turn, naming the setting.
+    const huge = [...messages, ...step(5)];
+    (huge.at(-1) as { content: Array<{ text: string }> }).content[0]!.text = page(5).repeat(4);
+    expect(() => selectContext(huge, options)).toThrow(VERBATIM_TOOL_RESULT_TOO_LARGE_ERROR);
+  });
   it("blames a whole MCP result only when shortening it would make the turn fit", () => {
     const call = {
       role: "assistant",
