@@ -251,7 +251,7 @@ function midTaskMessageNote(canMessageUser: boolean): string {
  * answer."): one answer for all of them, not one per message.
  */
 export function midTaskMessagesNote(count: number): string {
-  return `These ${count} messages arrived together. Read all of them before you answer, and answer them together, once.`;
+  return `The person's ${count} messages above arrived together. Read all of them before you answer, and answer them together, once.`;
 }
 
 /**

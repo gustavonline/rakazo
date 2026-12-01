@@ -106,6 +106,8 @@ async function runTurn(
     ownThread?: boolean;
     /** The bot's natural turn style setting (turnAcknowledgement). */
     turnAcknowledgement?: boolean;
+    /** The teammate message was stored before messages carried an intent. */
+    noIntent?: boolean;
   } = {},
 ) {
   vi.mocked(loadBotMessageContext).mockResolvedValue({
@@ -113,7 +115,7 @@ async function runTurn(
     fromBotId: "caller",
     fromBotName: "Caller",
     text: "Look again",
-    intent,
+    intent: options.noIntent ? undefined : intent,
     hop: 1,
     repliesToRequest: options.repliesToRequest ?? false,
     repliesToOwnRequest: options.repliesToRequest ?? false,
@@ -1048,17 +1050,35 @@ describe("notes that can't be posted as messages", () => {
     });
   });
 
-  it("does not repeat an update to answer the person's message, and keeps the answer owed", async () => {
-    const turn = await updateTurn(
-      ["Still checking.", "Still checking.", "Two of three are done."],
-      {
-        startedAt: new Date(Date.now() - 120_000),
-        steerAt: 1,
+  it("answers a new mid-task question even when the answer is the same as an earlier one", async () => {
+    // "Skal jeg vente?" gets "Ja."; then "Er main også ok?" gets "Ja." too, and both are shown.
+    const answered = await updateTurn(["Ja.", "Ja."], {
+      startedAt: new Date(Date.now() - 120_000),
+      steerAt: 1,
+    });
+    expect(answered.sent).toEqual(["Ja.", "Ja."]);
+    expect(answered.results).toEqual([{ ok: true }, { ok: true }]);
+    // With no new message in between, the same line is a repeat and is not posted again.
+    const repeated = await updateTurn(["Ja.", "Ja."], {
+      startedAt: new Date(Date.now() - 120_000),
+    });
+    expect(repeated.sent).toEqual(["Ja."]);
+    expect(repeated.results[1]).toMatchObject({ ok: true, posted: false });
+  });
+
+  it("keeps a final answer to a new mid-task question that matches a line shown before it", async () => {
+    const { finalizeRun, messages } = await runTurn("", false, undefined, [], "fyi", {
+      startedAt: new Date(Date.now() - 120_000),
+      runtime: async function* (request) {
+        yield { type: "tool", name: "message_user", args: { message: "Ja." }, executionId: "c0" };
+        await request.executeTool!("message_user", { message: "Ja." }, "c0");
+        yield { type: "steered", fromRunUser: true };
+        yield { type: "text", text: "Ja." };
+        yield { type: "done", text: "" };
       },
-    );
-    // The model is told the repeat was not posted; the next new line is still the answer.
-    expect(turn.sent).toEqual(["Still checking.", "Two of three are done."]);
-    expect(turn.results[1]).toMatchObject({ ok: true, posted: false });
+    });
+    expect(sentTexts(messages)).toEqual(["Ja."]);
+    expect(finalText(finalizeRun)).toBe("Ja.");
   });
 
   it("does not reply with an update an earlier message already said", async () => {
@@ -2788,7 +2808,7 @@ describe("the natural turn style (turnAcknowledgement)", () => {
           runtime: script(
             [
               { text: opening, read: true },
-              { line: "Checking March invoices first — about a minute!" },
+              { line: "Checking **March's** invoices first — about a minute!" },
             ],
             "March is paid in full.",
           ),
@@ -2801,7 +2821,7 @@ describe("the natural turn style (turnAcknowledgement)", () => {
     );
 
     it.each(modes)(
-      "B: the final reply drops a near-copy of a message_user line (%s)",
+      "B: the final reply drops a repeat of a message_user line (%s)",
       async (_name, mode) => {
         results = [];
         const line = "The API changed its auth, so I'm switching to the export file instead.";
@@ -2809,7 +2829,7 @@ describe("the natural turn style (turnAcknowledgement)", () => {
           ...options(mode),
           runtime: script(
             [{ read: true }, { line }],
-            "The API changed its auth, so I switched to the export file instead.\n\nThe export has 412 rows; all totals match.",
+            "**The API changed its auth**, so I'm switching to the export file instead.\n\nThe export has 412 rows; all totals match.",
           ),
         });
         expect(sentTexts(turn.messages)).toEqual([line]);
@@ -2858,6 +2878,73 @@ describe("the natural turn style (turnAcknowledgement)", () => {
     );
 
     it.each(modes)(
+      "keeps a final reply that changes one word of the opening line (%s)",
+      async (_name, mode) => {
+        results = [];
+        const opening = "Checking the tests pass on main after the rebase";
+        const turn = await runTurn("", false, undefined, [], "fyi", {
+          ...options(mode),
+          runtime: script(
+            [
+              { text: opening, read: true },
+              { line: "The build passed on the second attempt today" },
+            ],
+            "The tests pass on main after the rebase.\n\nThe build failed on the second attempt today",
+          ),
+        });
+        expect(results[0]).toEqual({ ok: true });
+        expect(finalText(turn.finalizeRun)).toBe(
+          "The tests pass on main after the rebase.\n\nThe build failed on the second attempt today",
+        );
+      },
+    );
+
+    it.each(modes)(
+      "keeps the finish push and unread mark when the reply only repeated a line (%s)",
+      async (_name, mode) => {
+        results = [];
+        vi.mocked(notifyRun).mockClear();
+        const line = "Blocked: the bank login needs a code from your phone.";
+        const turn = await runTurn("", false, undefined, [], "fyi", {
+          ...options(mode),
+          runtime: script([{ read: true }, { line }], line),
+        });
+        expect(finalText(turn.finalizeRun)).toBe("");
+        expect(turn.finalizeRun).toHaveBeenCalledWith(
+          expect.objectContaining({ markUnread: true }),
+        );
+        const pushes = vi
+          .mocked(notifyRun)
+          .mock.calls.filter(([, , message]) => message.kind === "completion");
+        expect(pushes).toHaveLength(1);
+        expect(pushes[0]![2]).toMatchObject({ body: expect.stringContaining("bank login") });
+      },
+    );
+
+    it("drops a repeat from the shown reply and the returned text alike", async () => {
+      results = [];
+      vi.mocked(returnBotMessageOutcome).mockClear();
+      const line = "Blocked: the bank login needs a code from your phone.";
+      const turn = await runTurn("", true, undefined, [], "status", {
+        startedAt: longTurn(),
+        runtime: script([{ read: true }, { line }], `${line}\n\nStill new.`),
+      });
+      expect(finalText(turn.finalizeRun)).toBe("Still new.");
+      expect(vi.mocked(returnBotMessageOutcome).mock.calls.at(-1)?.[3]).toBe("Still new.");
+    });
+
+    it("keeps a delegated answer whole when the stored message has no intent", async () => {
+      results = [];
+      const line = "Looked into it: the invoice is paid.";
+      const turn = await runTurn("", true, undefined, [], "fyi", {
+        noIntent: true,
+        startedAt: longTurn(),
+        runtime: script([{ read: true }, { line }], `${line}\n\nPaid on 3 March.`),
+      });
+      expect(finalText(turn.finalizeRun)).toBe(`${line}\n\nPaid on 3 March.`);
+    });
+
+    it.each(modes)(
       "answers several mid-run messages once, with no repeat in a later line or the reply (%s)",
       async (_name, mode) => {
         results = [];
@@ -2870,7 +2957,7 @@ describe("the natural turn style (turnAcknowledgement)", () => {
             yield { type: "steered", fromRunUser: true };
             for (const [index, message] of [
               answer,
-              "I'll skip D and add B and C to the check, yes.",
+              "Yes — I'll skip D, and add B and C to the check!",
             ].entries()) {
               const executionId = `m${index}`;
               yield { type: "tool", name: "message_user", args: { message }, executionId };
@@ -2878,7 +2965,7 @@ describe("the natural turn style (turnAcknowledgement)", () => {
             }
             yield {
               type: "text",
-              text: "Checked A, B and C: all match.\n\nI'll skip D and add B and C to the check.",
+              text: "Checked A, B and C: all match.\n\nYes, I'll skip D and add B and C to the check.",
             };
             yield { type: "done", text: "" };
           },

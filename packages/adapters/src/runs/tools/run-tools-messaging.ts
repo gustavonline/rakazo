@@ -31,7 +31,7 @@ import {
   publishMidTurnNarration,
   showNarrationStatus,
 } from "../lifecycle/run-progress.js";
-import { repeatsShownText } from "../lifecycle/shown-text.js";
+import { repeatsShownText, shownSinceLastMessage } from "../lifecycle/shown-text.js";
 import {
   clampUserProgressMessage,
   isProgressMessageTruncated,
@@ -307,11 +307,14 @@ export const messagingTools: ToolHandlers = {
           note: `This progress update was cut off at ${maxLength} characters and the user only saw the truncated version above — it did NOT deliver your full content. message_user is for short interim beats only, never the final answer. Put your complete answer in your normal final reply instead of relying on this truncated update.`,
         }
       : { ok: true };
-    // The person never gets the same news twice in one run: a line that repeats one this run
-    // already posted, word for word or nearly so, is not posted again. The bot is told, so it
-    // writes only what is new, also when the line was meant to answer a mid-task message.
-    if (repeatsShownText(text, reply.midTurnUserTexts)) {
-      // Notes written before it are not a missing answer either: the person has this news.
+    // The person never gets the same news twice in one run: a line that repeats, word for word,
+    // one this run posted since the person's latest message is not posted again, and the bot is
+    // told so. An answer to a new mid-task message is compared only with what came after that
+    // message, so "Ja" to a second question still reaches the person.
+    if (repeatsShownText(text, shownSinceLastMessage(reply))) {
+      reply.steeringReplyPending ||= answering;
+      // As before this guard: the person has this exact news, so notes written before it are
+      // not a missing answer.
       if (ctx.replyMode === "messages") {
         reply.workingNotes.length = 0;
         reply.lastDiscardedMidTurnNarration = "";

@@ -3,71 +3,29 @@ import type { MessageBlock } from "@rakazo/contracts";
 /**
  * Rakazo never shows a person the same news twice in one run: a message_user line, a posted
  * opening line or a paragraph of the final reply that repeats what this run already posted is
- * dropped. These helpers decide what counts as a repeat.
+ * dropped. Only an exact repeat counts: the same words in the same order once case, punctuation,
+ * Markdown, emoji and spacing are set aside. A line that changes even one word is new.
  */
 
-/** Below this many words, only the same words in the same order count as a repeat. */
-const NEAR_REPEAT_MIN_WORDS = 4;
-
-/** Share of words two longer texts must have in common (Dice coefficient) to count as a repeat. */
-const NEAR_REPEAT_MIN_OVERLAP = 0.85;
-
 /** Lowercased words only: Markdown, punctuation, emoji and spacing don't make a text new. */
-function shownWords(text: string): string[] {
+function shownKey(text: string): string {
   return (
     text
       .normalize("NFKC")
       .toLowerCase()
       .match(/[\p{L}\p{N}]+/gu) ?? []
-  );
+  ).join(" ");
 }
 
-/** Words whose change turns a line into new news: numbers and negations (English and Danish). */
-const NEGATIONS = new Set([
-  "not",
-  "no",
-  "never",
-  "none",
-  "nothing",
-  "nobody",
-  "t",
-  "ikke",
-  "aldrig",
-  "ingen",
-  "intet",
-  "ej",
-]);
-
-function keyWords(words: readonly string[]): string {
-  return words
-    .filter((word) => /\p{N}/u.test(word) || NEGATIONS.has(word))
-    .sort()
-    .join(" ");
+/** True when `text` says word for word what `shown` already said. */
+export function isRepeat(text: string, shown: string): boolean {
+  if (typeof text !== "string" || typeof shown !== "string") return false;
+  const key = shownKey(text);
+  return key !== "" && key === shownKey(shown);
 }
 
-/** True when `text` says what `shown` already said, word for word or nearly so. */
-export function isNearRepeat(text: string, shown: string): boolean {
-  const a = shownWords(text);
-  const b = shownWords(shown);
-  if (a.length === 0 || b.length === 0) return false;
-  if (a.join(" ") === b.join(" ")) return true;
-  if (Math.min(a.length, b.length) < NEAR_REPEAT_MIN_WORDS) return false;
-  // A changed number or a negation is news, however similar the rest.
-  if (keyWords(a) !== keyWords(b)) return false;
-  const counts = new Map<string, number>();
-  for (const word of b) counts.set(word, (counts.get(word) ?? 0) + 1);
-  let common = 0;
-  for (const word of a) {
-    const left = counts.get(word) ?? 0;
-    if (left > 0) {
-      common += 1;
-      counts.set(word, left - 1);
-    }
-  }
-  return (2 * common) / (a.length + b.length) >= NEAR_REPEAT_MIN_OVERLAP;
-}
-
-const PARAGRAPH_BREAK = /(\n[ \t]*\n\s*)/;
+/** Blank lines between paragraphs. The next paragraph's own indentation stays with it. */
+const PARAGRAPH_BREAK = /(\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*)/;
 
 function paragraphsOf(text: string): string[] {
   return text
@@ -77,37 +35,66 @@ function paragraphsOf(text: string): string[] {
     .filter(Boolean);
 }
 
-/** True when `text` repeats one of the shown messages, or one of their paragraphs. */
+/** The keys of every shown message and of each of its paragraphs, built once per comparison. */
+function shownKeys(shown: readonly string[]): Set<string> {
+  const keys = new Set<string>();
+  for (const message of shown) {
+    if (typeof message !== "string") continue;
+    const whole = shownKey(message);
+    if (whole) keys.add(whole);
+    for (const paragraph of paragraphsOf(message)) {
+      const key = shownKey(paragraph);
+      if (key) keys.add(key);
+    }
+  }
+  return keys;
+}
+
+/** True when `text` repeats one of the shown messages, or one of their paragraphs, exactly. */
 export function repeatsShownText(text: string, shown: readonly string[]): boolean {
-  if (!text.trim()) return false;
-  return shown.some(
-    (message) =>
-      isNearRepeat(text, message) ||
-      paragraphsOf(message).some((paragraph) => isNearRepeat(text, paragraph)),
-  );
+  if (typeof text !== "string" || !text.trim() || shown.length === 0) return false;
+  const key = shownKey(text);
+  return key !== "" && shownKeys(shown).has(key);
 }
 
 /**
- * `text` without the paragraphs that repeat what the run already showed. Code blocks are kept
- * whole, and the spacing between kept paragraphs stays as written.
+ * Paragraphs that are never dropped: quotes (they may quote a shown line on purpose), list items,
+ * table rows and indented code. Their meaning depends on what is around them.
+ */
+function protectedParagraph(paragraph: string): boolean {
+  return /^(?:[ \t]*(?:>|[-*+]\s|\d+[.)]\s|\|)|(?: {4}|\t))/.test(paragraph);
+}
+
+/**
+ * `text` without the paragraphs that repeat what the run already showed. Text with a code fence
+ * is left whole, and so are quotes, list items, tables and indented code. Kept paragraphs keep
+ * their own spacing and indentation.
  */
 export function withoutShownParagraphs(text: string, shown: readonly string[]): string {
-  if (shown.length === 0 || !text.trim() || text.includes("```")) return text;
+  if (typeof text !== "string") return text;
+  if (shown.length === 0 || !text.trim() || /```|~~~/.test(text)) return text;
+  const keys = shownKeys(shown);
+  if (keys.size === 0) return text;
   const parts = text.split(PARAGRAPH_BREAK);
   const kept: string[] = [];
   let dropped = false;
   for (let index = 0; index < parts.length; index += 2) {
     const paragraph = parts[index] ?? "";
-    if (paragraph.trim() && repeatsShownText(paragraph, shown)) {
+    if (!paragraph.trim()) continue;
+    const key = shownKey(paragraph);
+    if (key && keys.has(key) && !protectedParagraph(paragraph)) {
       dropped = true;
       continue;
     }
-    if (!paragraph.trim()) continue;
     if (kept.length > 0) kept.push(parts[index - 1] ?? "\n\n");
     kept.push(paragraph);
   }
   if (!dropped) return text;
-  return kept.join("").trim();
+  // Only the blank lines around what was dropped go; a kept indented paragraph stays indented.
+  return kept
+    .join("")
+    .replace(/^(?:[ \t]*\r?\n)+/, "")
+    .trimEnd();
 }
 
 /** The reply's text blocks without repeated paragraphs; a text block left empty is dropped. */
@@ -127,4 +114,15 @@ export function blocksWithoutShownParagraphs(
     else if (text.trim()) result.push({ ...block, text });
   }
   return result;
+}
+
+/**
+ * What the run showed since the person's latest mid-task message. An answer to a new question
+ * may be the same as an earlier one ("Ja"), so only what was posted after that message counts.
+ */
+export function shownSinceLastMessage(reply: {
+  midTurnUserTexts: readonly string[];
+  shownTextsFrom?: number;
+}): string[] {
+  return reply.midTurnUserTexts.slice(reply.shownTextsFrom ?? 0);
 }

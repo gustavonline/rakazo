@@ -236,7 +236,9 @@ function modelTurnRequest(
       agentSkillsLine,
       taughtSkillsLine,
       replyGuidance: runReplyGuidance(run.trigger, replyMode, {
-        turnAcknowledgement: bot.turnAcknowledgement,
+        // A live call has its own spoken style; an opening line would be said instead of the answer.
+        turnAcknowledgement:
+          bot.turnAcknowledgement && !(ctx.source.voiceCall && !ctx.source.callEndRun),
         ownerStartedRun,
         peerMessage: ctx.source.peerMessage,
       }),

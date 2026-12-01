@@ -399,7 +399,7 @@ export class PiAgentRuntime implements AgentRuntime {
         ) =>
           initialSteering.length
             ? `${prompt}\n\nAdditional user context:\n${initialSteering.map(text).join("\n")}${
-                request.prompt === STEERING_CONTINUATION_PROMPT
+                isSteeringContinuationPrompt(request.prompt)
                   ? `\n\n${steeringContinuationNote(initialSteering.length)}`
                   : ""
               }`
@@ -794,14 +794,17 @@ export class PiAgentRuntime implements AgentRuntime {
                 timestamp: Date.now(),
               };
             });
-            // Several of the person's messages at once get one answer, not one each.
+            // Several of the person's messages at once get one answer, not one each. The note
+            // follows the person's last message, before messages from anyone else.
             const fromPerson = steering.filter((item) => item.origin === "user").length;
-            if (fromPerson > 1)
-              messages.push({
+            if (fromPerson > 1) {
+              const lastFromPerson = steering.findLastIndex((item) => item.origin === "user");
+              messages.splice(lastFromPerson + 1, 0, {
                 role: "user",
                 content: midTaskMessagesNote(fromPerson),
                 timestamp: Date.now(),
               });
+            }
             // Ordered with the turn's other events, so the run can treat it as a turn boundary.
             queue.push({
               type: "steered",
@@ -1427,4 +1430,12 @@ export class PiAgentRuntime implements AgentRuntime {
       if (running.get(request.runId) === active) running.delete(request.runId);
     }
   }
+}
+
+/**
+ * A continuation run's prompt is the continuation constant as one paragraph, with the reply
+ * context before it and the current time and turn data after it, as run assembly joins them.
+ */
+export function isSteeringContinuationPrompt(prompt: string): boolean {
+  return `\n\n${prompt}\n\n`.includes(`\n\n${STEERING_CONTINUATION_PROMPT}\n\n`);
 }

@@ -334,6 +334,8 @@ async function onSteered(ctx: RunContext, event: RuntimeEvent<"steered">) {
       !mayBeSilentEnding(ctx, text)
     )
       await publishMidTurnNarration(ctx);
+    // What was shown before the person's new message doesn't make its answer a repeat.
+    reply.shownTextsFrom = reply.midTurnUserTexts.length;
     reply.steeringReplyPending = true;
     return;
   }
@@ -355,6 +357,7 @@ async function onSteered(ctx: RunContext, event: RuntimeEvent<"steered">) {
   }
   reply.progressBudgetStart = reply.midTurnProgressCount;
   reply.turnStartedAtMs = now;
+  reply.shownTextsFrom = reply.midTurnUserTexts.length;
   reply.steeringReplyPending = true;
   reply.narrationStatusShowing = false;
 }

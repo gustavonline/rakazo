@@ -31,7 +31,7 @@ import {
 } from "../assembly/silent-reply.js";
 import type { ExecutorDeps } from "../executor/executor-deps.js";
 import { PAGE_BROWSER_TOOL_NAMES } from "../tools/run-tool-selection.js";
-import { repeatsShownText } from "./shown-text.js";
+import { repeatsShownText, shownSinceLastMessage } from "./shown-text.js";
 import {
   clampUserProgressMessage,
   extractNarrationText,
@@ -60,6 +60,7 @@ export async function createReplyState(
     explicitNoResponse: false,
     assistantTurnText: "",
     midTurnUserTexts: [],
+    shownTextsFrom: 0,
     midTurnProgressCount: 0,
     turnStartedAtMs: run.startedAt?.getTime() ?? Date.now(),
     progressBudgetStart: 0,
@@ -124,6 +125,9 @@ export function naturalTurnProgressAllows(
   >,
 ) {
   if (ctx.bot.turnAcknowledgement !== true) return false;
+  // On a live call the caller hears the run's latest finished message, so an early line would
+  // be spoken in place of the answer.
+  if (ctx.source.voiceCall && !ctx.source.callEndRun) return false;
   const kind = naturalTurnApplies(
     ctx.run.trigger,
     ctx.source.ownerStartedRun === true,
@@ -352,7 +356,7 @@ export async function publishMidTurnNarration(
   reply.redactor.skip();
   const promotes = runPromotesMidTurnNarration(run.trigger);
   // Text that repeats what this run already posted is not posted or kept a second time.
-  if (repeatsShownText(text, reply.midTurnUserTexts)) {
+  if (repeatsShownText(text, shownSinceLastMessage(reply))) {
     reply.narrationStatusShowing = false;
     return undefined;
   }

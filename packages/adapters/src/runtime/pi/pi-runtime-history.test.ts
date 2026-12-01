@@ -54,12 +54,14 @@ vi.mock("./models/pi-openai-compatible-provider.js", () => ({
   registerOpenAiCompatibleRuntime: (models: unknown) => models,
 }));
 
+import { formatCurrentTimeInstruction } from "../../runs/assembly/current-time.prompt.js";
+import { currentTurnDataPrompt } from "../../runs/assembly/run-instructions.prompt.js";
 import {
   midTaskMessagesNote,
   steeringContinuationNote,
 } from "../../runs/assembly/run-replies.prompt.js";
 import { keptToolResult } from "../../runs/turn/tool-step-calls.js";
-import { PiAgentRuntime } from "./pi-runtime.js";
+import { isSteeringContinuationPrompt, PiAgentRuntime } from "./pi-runtime.js";
 import { isHistoryReply, toHistory } from "./pi-runtime-history.js";
 
 const OFFERED = new Set(["shell", "SLACK_FIND_CHANNELS", "read_file"]);
@@ -351,17 +353,53 @@ describe("Pi history replay", () => {
     expect(String(steered[0]!.content)).toContain("do not start it again");
   });
 
+  it("puts the note for several messages right after the person's last one", async () => {
+    const claims = [
+      [],
+      [
+        { id: "c1", messageId: "s1", text: "Also check B.", origin: "user" as const },
+        { id: "c2", messageId: "s2", text: "And C.", origin: "user" as const },
+        { id: "c3", messageId: "s3", text: "Build finished.", origin: "webhook" as const },
+      ],
+    ];
+    await replay({ prompt: "Check A.", claimSteering: async () => claims.shift() ?? [] });
+    const steered = (await captured.options!.prepareNextTurnWithContext!())?.messages ?? [];
+    expect(steered.map((message) => String(message.content))).toEqual([
+      expect.stringContaining("Also check B."),
+      expect.stringContaining("And C."),
+      midTaskMessagesNote(2),
+      expect.stringContaining("Build finished."),
+    ]);
+  });
+
   it("tells a continuation that its messages came after the reply the person has", async () => {
+    // Shaped as run assembly builds it: the constant, the current time, then the turn data.
+    const prompt = [
+      STEERING_CONTINUATION_PROMPT,
+      `<current_time>\n${formatCurrentTimeInstruction(new Date("2026-12-01T06:00:00Z"), "Europe/Copenhagen")}\n</current_time>`,
+      currentTurnDataPrompt("Gustav prefers Danish."),
+    ].join("\n\n");
     await replay({
-      prompt: STEERING_CONTINUATION_PROMPT,
+      prompt,
       claimSteering: async () => [
         { id: "c1", messageId: "s1", text: "Also check B.", origin: "user" as const },
         { id: "c2", messageId: "s2", text: "And C.", origin: "user" as const },
       ],
     });
     expect(captured.prompt).toBe(
-      `${STEERING_CONTINUATION_PROMPT}\n\nAdditional user context:\nAlso check B.\nAnd C.\n\n${steeringContinuationNote(2)}`,
+      `${prompt}\n\nAdditional user context:\nAlso check B.\nAnd C.\n\n${steeringContinuationNote(2)}`,
     );
+  });
+
+  it("recognizes a continuation prompt only as its own paragraph", () => {
+    expect(isSteeringContinuationPrompt(STEERING_CONTINUATION_PROMPT)).toBe(true);
+    expect(
+      isSteeringContinuationPrompt(
+        `Replying to an earlier message.\n\n${STEERING_CONTINUATION_PROMPT}\n\n<current_time>\nnow\n</current_time>`,
+      ),
+    ).toBe(true);
+    expect(isSteeringContinuationPrompt(`Please say: ${STEERING_CONTINUATION_PROMPT}`)).toBe(false);
+    expect(isSteeringContinuationPrompt("Check A.")).toBe(false);
   });
 
   it("leaves a direct chat's mid-run messages bare", async () => {

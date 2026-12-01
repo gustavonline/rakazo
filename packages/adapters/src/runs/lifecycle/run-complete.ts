@@ -68,7 +68,7 @@ import {
 import {
   blocksWithoutShownParagraphs,
   repeatsShownText,
-  withoutShownParagraphs,
+  shownSinceLastMessage,
 } from "./shown-text.js";
 import {
   assistantTurnSeparator,
@@ -140,7 +140,7 @@ export async function completeRun(ctx: RunContext) {
   await ctx.computer.checkpoint.flush();
   ctx.state.terminalCheckpointComplete = true;
 
-  const { blocks: replyBlocks, text, groupSilentEnd } = await finalReply(ctx);
+  const { blocks: replyBlocks, text, groupSilentEnd, notifyText } = await finalReply(ctx);
   if (!(await renewRunLease(deps, runId, ctx.workerId, ctx.fence))) return;
   const botMessageOutcome =
     run.trigger === "bot_message"
@@ -174,7 +174,7 @@ export async function completeRun(ctx: RunContext) {
     (!ctx.allowSilentEmptyRun || blocks.length > 0 || reply.publishedMidTurnUserMessage) &&
     completionMarksUnread(
       run.trigger,
-      text,
+      notifyText,
       ctx.source.peerMessage?.repliesToRequest === true || quietReturn === "undelivered",
     );
   await ctx.settleRunningHelpers();
@@ -228,7 +228,7 @@ export async function completeRun(ctx: RunContext) {
       getLogger().error("background helper result return", error),
     );
   }
-  const notifyBody = completionNotificationPreview(text);
+  const notifyBody = completionNotificationPreview(notifyText);
   // Agent-to-agent work the chat stays read for is not news to the user either.
   if (
     runSendsFinishNotification(run.trigger) &&
@@ -324,17 +324,28 @@ async function applyScriptedTurns(ctx: RunContext) {
  * end. An answer to another bot's request or question is what that bot receives, and it never
  * saw this chat, so it stays whole.
  */
-function dropShownParagraphs(ctx: RunContext) {
+function dropShownParagraphs(ctx: RunContext): boolean {
   const { reply } = ctx.state;
-  const peerIntent = ctx.source.peerMessage?.intent;
-  if (reply.midTurnUserTexts.length === 0 || ctx.state.handedOff) return;
+  // A stored message without an intent is a request, as everywhere else bot messages are read.
+  const peerIntent = ctx.source.peerMessage
+    ? (ctx.source.peerMessage.intent ?? "request")
+    : undefined;
+  const shown = shownSinceLastMessage(reply);
+  if (shown.length === 0 || ctx.state.handedOff) return false;
   if (ctx.run.trigger === "bot_message" && (peerIntent === "request" || peerIntent === "question"))
-    return;
-  reply.assembled = withoutShownParagraphs(reply.assembled, reply.midTurnUserTexts);
-  reply.messageSegments = blocksWithoutShownParagraphs(
-    reply.messageSegments,
-    reply.midTurnUserTexts,
-  );
+    return false;
+  // The blocks are what the chat shows; the text is derived from them, so the two can't disagree.
+  const blocks = blocksWithoutShownParagraphs(reply.messageSegments, shown);
+  const changed =
+    blocks.length !== reply.messageSegments.length ||
+    blocks.some((block, index) => block !== reply.messageSegments[index]);
+  if (!changed) return false;
+  const hadText = Boolean(reply.assembled.trim());
+  reply.messageSegments = blocks;
+  reply.assembled = blocks
+    .flatMap((block) => (block.kind === "text" && block.text.trim() ? [block.text.trim()] : []))
+    .join("\n\n");
+  return hadText && !reply.assembled.trim();
 }
 
 /** The reply the run finalizes with, after silence, fallbacks and redaction. */
@@ -370,7 +381,7 @@ async function finalReply(ctx: RunContext) {
     !reply.explicitNoResponse &&
     !reply.assembled.trim() &&
     reply.lastDiscardedMidTurnNarration &&
-    !repeatsShownText(reply.lastDiscardedMidTurnNarration, reply.midTurnUserTexts)
+    !repeatsShownText(reply.lastDiscardedMidTurnNarration, shownSinceLastMessage(reply))
   ) {
     reply.assembled = reply.lastDiscardedMidTurnNarration;
     reply.currentTextSegment = reply.assembled;
@@ -378,7 +389,7 @@ async function finalReply(ctx: RunContext) {
   flushPendingTools(reply);
   await saveLatestStepScreenshot(ctx);
   reply.messageSegments = withReplyToolOutcomes(reply);
-  dropShownParagraphs(ctx);
+  const emptiedByRepeat = dropShownParagraphs(ctx);
   // Silent-allowed runs can choose an explicit NO_RESPONSE or finish empty.
   // Other runs still drop a stray sentinel at the edges of a real reply.
   // A member a group message named nobody for may end silently with the sentinel, a placeholder
@@ -449,7 +460,10 @@ async function finalReply(ctx: RunContext) {
   ) {
     throw new Error(TOOL_STEPS_WITHOUT_RESPONSE);
   }
-  return { blocks, text, groupSilentEnd };
+  // A reply that only repeated what the person saw still ends the run: the finish push and the
+  // unread mark use the latest line they saw.
+  const shownText = emptiedByRepeat && !text ? (reply.midTurnUserTexts.at(-1) ?? "") : "";
+  return { blocks, text, groupSilentEnd, notifyText: text || shownText };
 }
 
 // Last, and never fatal: the run is already finalized, so a failure here must not reach

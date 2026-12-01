@@ -238,7 +238,7 @@ describe("midTaskMessagePrompt", () => {
 describe("several mid-task messages and continuations", () => {
   it("asks for one answer to several messages taken up at once", () => {
     expect(midTaskMessagesNote(3)).toBe(
-      "These 3 messages arrived together. Read all of them before you answer, and answer them together, once.",
+      "The person's 3 messages above arrived together. Read all of them before you answer, and answer them together, once.",
     );
   });
 

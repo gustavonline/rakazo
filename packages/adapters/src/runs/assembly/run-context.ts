@@ -112,6 +112,8 @@ export interface ReplyState {
   explicitNoResponse: boolean;
   assistantTurnText: string;
   midTurnUserTexts: string[];
+  /** Index into midTurnUserTexts from which texts count as shown: the person's latest mid-task message. */
+  shownTextsFrom: number;
   midTurnProgressCount: number;
   turnStartedAtMs: number;
   /** A message from the person mid-task starts a fresh budget from here (see "steered"). */

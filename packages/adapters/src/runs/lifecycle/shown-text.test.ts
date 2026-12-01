@@ -1,49 +1,86 @@
 import { describe, expect, it } from "vitest";
 import {
   blocksWithoutShownParagraphs,
-  isNearRepeat,
+  isRepeat,
   repeatsShownText,
+  shownSinceLastMessage,
   withoutShownParagraphs,
 } from "./shown-text.js";
 
-describe("isNearRepeat", () => {
-  it("matches the same words despite Markdown, punctuation, case and emoji", () => {
+describe("isRepeat", () => {
+  it("matches the same words despite Markdown, punctuation, case, emoji and line endings", () => {
     expect(
-      isNearRepeat("**Blocked:** the login needs a code 🔒", "blocked - the login needs a code."),
+      isRepeat("**Blocked:** the login needs a code 🔒", "blocked - the login needs a code."),
     ).toBe(true);
-    expect(isNearRepeat("Done.", "done")).toBe(true);
-  });
-
-  it("matches a near copy of a longer line", () => {
-    expect(
-      isNearRepeat(
-        "The API changed its auth, so I switched to the export file instead.",
-        "The API changed its auth, so I'm switching to the export file instead.",
-      ),
-    ).toBe(true);
+    expect(isRepeat("Done.", "done")).toBe(true);
+    expect(isRepeat("Line one\r\nline two", "line one\nline two")).toBe(true);
   });
 
   it("keeps two different short lines apart", () => {
-    expect(isNearRepeat("Found it.", "Fixed it.")).toBe(false);
-    expect(isNearRepeat("Two of three are done.", "Three of three are done.")).toBe(false);
+    expect(isRepeat("Found it.", "Fixed it.")).toBe(false);
+    expect(isRepeat("Two of three are done.", "Three of three are done.")).toBe(false);
   });
 
-  it("treats a changed number or a negation as news", () => {
-    expect(
-      isNearRepeat(
-        "The export has 412 rows and all totals match.",
-        "The export has 413 rows and all totals match.",
-      ),
-    ).toBe(false);
-    expect(
-      isNearRepeat(
-        "All twelve tests in the adapter suite pass now.",
-        "All twelve tests in the adapter suite do not pass now.",
-      ),
-    ).toBe(false);
-    expect(
-      isNearRepeat("Testene kører grønt på main nu.", "Testene kører ikke grønt på main nu."),
-    ).toBe(false);
+  // Fable's review: every one of these differs by a word or two, and each is news.
+  it.each([
+    [
+      "The tests pass on main after the rebase.",
+      "Checking the tests pass on main after the rebase",
+    ],
+    [
+      "The build failed on the second attempt today",
+      "The build passed on the second attempt today",
+    ],
+    [
+      "Jeg har afsluttet deploy af side panel på Z13",
+      "Jeg har startet deploy af side panel på Z13",
+    ],
+    [
+      "Rebasen er rød, og alle tests kører igennem uden fejl",
+      "Rebasen er grøn, og alle tests kører igennem uden fejl",
+    ],
+    ["Tests are red on the main branch now", "Tests are green on the main branch now"],
+    ["Deployed to https://a.example.com/bar", "Deployed to https://a.example.com/foo"],
+    [
+      "Research is done with the rebase on the Z13 host",
+      "Developer is done with the rebase on the Z13 host",
+    ],
+    [
+      "Du skal vælge mulighed B til dit setup på Z13",
+      "Du skal vælge mulighed A til dit setup på Z13",
+    ],
+    [
+      "Mødet er flyttet til onsdag klokken ti i næste uge",
+      "Mødet er flyttet til tirsdag klokken ti i næste uge",
+    ],
+    [
+      "The deploy cannot go out before the tests are green",
+      "The deploy can go out before the tests are green",
+    ],
+    [
+      "Jeg kan næppe nå det inden fredag, hvis du vil",
+      "Jeg kan godt nå det inden fredag, hvis du vil",
+    ],
+    [
+      "Med fejl kørte alle tests igennem på main i dag",
+      "Uden fejl kørte alle tests igennem på main i dag",
+    ],
+    ["Alice owes Bob money for the trip to Aarhus", "Bob owes Alice money for the trip to Aarhus"],
+    ["I found the bug in the parser module, fixed now", "I found the bug in the parser module"],
+    [
+      "The export has 412 rows and all totals match.",
+      "The export has 413 rows and all totals match.",
+    ],
+  ])("treats %j as new after %j", (text, shown) => {
+    expect(isRepeat(text, shown)).toBe(false);
+    expect(repeatsShownText(text, [shown])).toBe(false);
+    expect(withoutShownParagraphs(text, [shown])).toBe(text);
+  });
+
+  it("never throws on input that is not text", () => {
+    expect(isRepeat(undefined as unknown as string, "x")).toBe(false);
+    expect(repeatsShownText(undefined as unknown as string, ["x"])).toBe(false);
+    expect(repeatsShownText("x", [undefined as unknown as string])).toBe(false);
   });
 });
 
@@ -54,6 +91,10 @@ describe("repeatsShownText", () => {
       true,
     );
     expect(repeatsShownText("Fetched February.", shown)).toBe(false);
+  });
+
+  it("splits shown messages written with CRLF into paragraphs", () => {
+    expect(repeatsShownText("Second part.", ["First part.\r\n\r\nSecond part."])).toBe(true);
   });
 });
 
@@ -69,26 +110,64 @@ describe("withoutShownParagraphs", () => {
     ).toBe("I fetched January.\n\n- Rows: 12\n- Totals match");
   });
 
-  it("returns the text unchanged when nothing repeats, and leaves code blocks alone", () => {
+  it("drops a repeated paragraph from a reply written with CRLF", () => {
+    expect(
+      withoutShownParagraphs(
+        "Blocked: the bank login needs a code from your phone.\r\n\r\nI fetched January.",
+        shown,
+      ),
+    ).toBe("I fetched January.");
+  });
+
+  it("returns the text unchanged when nothing repeats, and leaves code fences alone", () => {
     const text = "Something new.\n\nAnd more.";
     expect(withoutShownParagraphs(text, shown)).toBe(text);
-    const code = "```\nBlocked: the bank login needs a code from your phone.\n```";
-    expect(withoutShownParagraphs(code, shown)).toBe(code);
+    const backticks = "```\nBlocked: the bank login needs a code from your phone.\n```";
+    expect(withoutShownParagraphs(backticks, shown)).toBe(backticks);
+    const tildes = "~~~\nyes\n\nyes\n~~~";
+    expect(withoutShownParagraphs(tildes, ["yes"])).toBe(tildes);
+  });
+
+  it("keeps quotes, list items, table rows and indented code", () => {
+    for (const text of [
+      "> Blocked: the bank login needs a code from your phone.\n\nThat was before the reset.",
+      "- a\n\n- Rebase er færdig nu\n\n- c",
+      "| Blocked: the bank login needs a code from your phone. |\n\nAfter.",
+      "    yes\n\nyes is what the parser prints.",
+    ]) {
+      expect(withoutShownParagraphs(text, [...shown, "Rebase er færdig nu", "yes"])).toBe(text);
+    }
+  });
+
+  it("keeps the indentation of the first kept paragraph", () => {
+    expect(withoutShownParagraphs("Done.\n\n    const a = 1;\n\nNew note.", ["Done."])).toBe(
+      "    const a = 1;\n\nNew note.",
+    );
+  });
+
+  it("returns empty text only when every paragraph repeats exactly", () => {
+    expect(withoutShownParagraphs("Ja.", ["Ja"])).toBe("");
+    expect(withoutShownParagraphs("Ja, main er også ok.", ["Ja"])).toBe("Ja, main er også ok.");
   });
 
   it("drops a text block left empty and keeps other blocks", () => {
     expect(
       blocksWithoutShownParagraphs(
         [
-          { kind: "text", text: shown[0]! },
-          { kind: "tool_call", label: "read_file" },
+          { kind: "text", text: "Blocked: the bank login needs a code from your phone." },
           { kind: "text", text: "New." },
-        ] as never,
+        ],
         shown,
       ),
-    ).toEqual([
-      { kind: "tool_call", label: "read_file" },
-      { kind: "text", text: "New." },
-    ]);
+    ).toEqual([{ kind: "text", text: "New." }]);
+  });
+});
+
+describe("shownSinceLastMessage", () => {
+  it("counts only what was shown after the person's latest mid-task message", () => {
+    expect(
+      shownSinceLastMessage({ midTurnUserTexts: ["Ja.", "Checking main."], shownTextsFrom: 1 }),
+    ).toEqual(["Checking main."]);
+    expect(shownSinceLastMessage({ midTurnUserTexts: ["Ja."] })).toEqual(["Ja."]);
   });
 });

@@ -57,6 +57,7 @@ describe("a reply saved with a handed-back turn", () => {
     before.steeringResets = 2;
     before.lastSteeringResetAt = 1_700_000_060_000;
     before.turnStartedAtMs = 1_700_000_000_000;
+    before.shownTextsFrom = 2;
 
     const after = await freshReply();
     restoreReply(after, JSON.parse(JSON.stringify(snapshotReply(before))), "run-1");
@@ -65,6 +66,7 @@ describe("a reply saved with a handed-back turn", () => {
     expect(after.steeringResets).toBe(2);
     expect(after.lastSteeringResetAt).toBe(1_700_000_060_000);
     expect(after.turnStartedAtMs).toBe(1_700_000_000_000);
+    expect(after.shownTextsFrom).toBe(2);
   });
 
   it("keeps the fresh attempt's allowance, limits and clock for a reply saved without them", async () => {
@@ -74,6 +76,7 @@ describe("a reply saved with a handed-back turn", () => {
       steeringResets: _resets,
       lastSteeringResetAt: _lastReset,
       turnStartedAtMs: _started,
+      shownTextsFrom: _shownFrom,
       ...older
     } = snapshotReply(before);
     const after = await freshReply();
@@ -87,6 +90,7 @@ describe("a reply saved with a handed-back turn", () => {
     expect(after.steeringResets).toBe(0);
     expect(after.lastSteeringResetAt).toBe(Number.NEGATIVE_INFINITY);
     expect(after.turnStartedAtMs).toBe(Date.parse("2026-01-01T00:00:00Z"));
+    expect(after.shownTextsFrom).toBe(0);
   });
 
   it("starts the reply empty when the saved turn has none", async () => {
