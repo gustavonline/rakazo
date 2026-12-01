@@ -118,3 +118,40 @@ it("turns the side panel on beside Board", async () => {
   );
   expect(onLabsChange).toHaveBeenCalledExactlyOnceWith(["board", "side-panel"], client);
 });
+
+it("shows a feature the server turns on as on and locked, with a note, never hidden", async () => {
+  const onLabsChange = vi.fn(async () => undefined);
+  const container = await render({
+    labs: ["side-panel"],
+    available: ["board"],
+    deploymentLabs: ["side-panel"],
+    onLabsChange,
+  });
+  expect(container.textContent).toContain("Board");
+  expect(container.textContent).toContain("Side panel");
+  const toggle = container.querySelector<HTMLButtonElement>(
+    '[data-testid="lab-side-panel-toggle"]',
+  );
+  expect(toggle?.getAttribute("aria-checked")).toBe("true");
+  expect(toggle?.disabled).toBe(true);
+  expect(container.querySelector('[data-testid="lab-side-panel-server-note"]')?.textContent).toBe(
+    "Enabled on this server",
+  );
+  // The account's own switch still works and has no note.
+  expect(container.querySelector('[data-testid="lab-board-server-note"]')).toBeNull();
+  const board = container.querySelector<HTMLButtonElement>('[data-testid="lab-board-toggle"]');
+  expect(board?.disabled).toBe(false);
+  await act(async () => board?.click());
+  expect(onLabsChange).toHaveBeenCalledExactlyOnceWith(["board", "side-panel"], client);
+});
+
+it("shows Labs when the server turned every feature on", async () => {
+  const container = await render({
+    labs: ["board", "side-panel"],
+    available: [],
+    deploymentLabs: ["board", "side-panel"],
+    onLabsChange: vi.fn(async () => undefined),
+  });
+  expect(container.querySelectorAll('[role="switch"]')).toHaveLength(2);
+  expect(container.querySelectorAll('[role="switch"]:disabled')).toHaveLength(2);
+});

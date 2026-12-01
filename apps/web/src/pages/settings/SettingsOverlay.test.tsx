@@ -373,7 +373,7 @@ it("offers Wallet only when the deployment has a wallet provider", async () => {
   }
 });
 
-it("hides Labs when the deployment turns every feature on", async () => {
+it("hides Labs only when there is no feature to show", async () => {
   const { container, rerender, cleanup } = await render({ section: "labs", labsAvailable: [] });
   const shown = () =>
     container.querySelector("[data-settings-section]")?.getAttribute("data-settings-section");
@@ -381,6 +381,14 @@ it("hides Labs when the deployment turns every feature on", async () => {
     expect(container.querySelector('[data-testid="settings-nav-labs"]')).toBeNull();
     expect(shown()).toBe("general");
     await rerender({ section: "labs", labsAvailable: ["board"] });
+    expect(container.querySelector('[data-testid="settings-nav-labs"]')).not.toBeNull();
+    expect(shown()).toBe("labs");
+    // A server that turns every feature on still shows Labs, with the features on and locked.
+    await rerender({
+      section: "labs",
+      labsAvailable: [],
+      deploymentLabs: ["board", "side-panel"],
+    });
     expect(container.querySelector('[data-testid="settings-nav-labs"]')).not.toBeNull();
     expect(shown()).toBe("labs");
   } finally {

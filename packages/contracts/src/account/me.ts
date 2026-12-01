@@ -20,6 +20,11 @@ export const MeSchema = z.object({
   labs: z.array(LabFeatureSchema).default([]),
   /** Labs features this account can switch; the deployment turns the rest on for everyone. */
   labsAvailable: z.array(LabFeatureSchema).default([]),
+  /**
+   * Labs features this server turns on for everyone, so Settings can show them as on rather than
+   * hide them. Absent from older servers.
+   */
+  deploymentLabs: z.array(LabFeatureSchema).optional(),
   /** Deprecated: whether `labs` includes "board", kept for apps that predate Labs. */
   ticketBoardEnabled: z.boolean(),
   phoneCallsEnabled: z.boolean().default(false),

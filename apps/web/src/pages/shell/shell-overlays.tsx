@@ -216,6 +216,7 @@ export function SettingsOverlays({
           }}
           labs={parseLabs(bootstrapMe?.labs)}
           labsAvailable={parseLabs(bootstrapMe?.labsAvailable)}
+          deploymentLabs={parseLabs(bootstrapMe?.deploymentLabs)}
           onLabsChange={async (labs, client) => {
             const previous = parseLabs(bootstrapMe?.labs);
             const apply = (next: LabFeature[]) => {

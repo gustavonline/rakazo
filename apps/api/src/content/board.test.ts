@@ -151,6 +151,7 @@ it.each([
   await expect(client.me()).resolves.toMatchObject({
     labs,
     labsAvailable: ["board", "side-panel"],
+    deploymentLabs: [],
     ticketBoardEnabled,
   });
 });
@@ -160,6 +161,7 @@ it("reports a feature the deployment turns on as on and not switchable", async (
   await expect(client.me()).resolves.toMatchObject({
     labs: ["board"],
     labsAvailable: ["side-panel"],
+    deploymentLabs: ["board"],
     ticketBoardEnabled: true,
   });
 });

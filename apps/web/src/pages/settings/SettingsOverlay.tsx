@@ -73,6 +73,7 @@ export function SettingsOverlay({
   onImportAgent,
   labs,
   labsAvailable,
+  deploymentLabs = [],
   onLabsChange,
   billingEnabled = false,
   sandboxProvider,
@@ -107,8 +108,10 @@ export function SettingsOverlay({
   onAccountImported?: () => Promise<void>;
   onImportAgent?: () => void;
   labs: readonly LabFeature[];
-  /** The Labs features this account can switch; Labs is hidden when there are none. */
+  /** The Labs features this account can switch. */
   labsAvailable: readonly LabFeature[];
+  /** Labs features this server turns on for everyone; shown on and locked. Labs is hidden only when both lists are empty. */
+  deploymentLabs?: readonly LabFeature[];
   onLabsChange: (labs: LabFeature[], client: RpcClient) => Promise<void>;
   billingEnabled?: boolean;
   sandboxProvider?: string | null;
@@ -165,7 +168,7 @@ export function SettingsOverlay({
     (requestedSection === "messaging" && !messagingEnabled) ||
     (requestedSection === "wallet" && !paymentWalletProvider) ||
     (requestedSection === "updates" && !showUpdates) ||
-    (requestedSection === "labs" && labsAvailable.length === 0)
+    (requestedSection === "labs" && labsAvailable.length + deploymentLabs.length === 0)
       ? "general"
       : requestedSection;
   const panelBusy = memoryBusy || voiceBusy;
@@ -194,7 +197,7 @@ export function SettingsOverlay({
     computer: showComputer,
     billing: billingEnabled,
     updates: showUpdates,
-    labs: labsAvailable.length > 0,
+    labs: labsAvailable.length + deploymentLabs.length > 0,
   });
 
   const measureNav = () => {
@@ -487,6 +490,7 @@ export function SettingsOverlay({
                     <LabsSettingsPanel
                       labs={labs}
                       available={labsAvailable}
+                      deploymentLabs={deploymentLabs}
                       onLabsChange={onLabsChange}
                     />
                   ) : null}
