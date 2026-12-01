@@ -2776,11 +2776,13 @@ describe("the natural turn style (turnAcknowledgement)", () => {
     expect(sentTexts(on.messages)).toEqual([line]);
   });
 
-  it("posts no opening line for text after an earlier step or spanning lines", async () => {
+  it("posts a single line written after an earlier step, but no text spanning lines", async () => {
+    // One rule for every Natural line (Fable wave 2 M2): a line after a step follows the same
+    // budget and gap as the opening line, so a reminded line is never held back.
     const late = await runTurn("All done.", false, ["", "", "Now the totals."], [], "fyi", {
       turnAcknowledgement: true,
     });
-    expect(sentTexts(late.messages)).toEqual([]);
+    expect(sentTexts(late.messages)).toEqual(["Now the totals."]);
     const second = await runTurn("All done.", false, ["Checking.\n\nThen the totals."], [], "fyi", {
       turnAcknowledgement: true,
     });

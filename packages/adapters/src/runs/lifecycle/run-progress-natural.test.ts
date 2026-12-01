@@ -1,12 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunContext } from "../assembly/run-context.js";
-import { naturalTurnProgressAllows, progressReminderDue } from "./run-progress.js";
+import {
+  canPublishDurableNarration,
+  durableProgressAllows,
+  naturalBeatDue,
+  naturalTurnProgressAllows,
+  progressReminderDue,
+} from "./run-progress.js";
 import {
   NATURAL_PROGRESS_MAX_PER_MESSAGING_RUN,
   NATURAL_PROGRESS_MAX_PER_RUN,
   NATURAL_PROGRESS_MAX_TOTAL,
   NATURAL_PROGRESS_MIN_GAP_MS,
   naturalProgressAllows,
+  PROGRESS_REMINDER_MAX_PER_RUN,
 } from "./user-progress.js";
 
 const NOW = 1_000_000_000;
@@ -20,6 +27,7 @@ function reply(overrides: Record<string, unknown> = {}) {
     toolCalls: [] as { label: string; executionId: string }[],
     toolCallsAtLastWord: 0,
     lastWordAt: 0,
+    progressReminders: 0,
     turnStartedAtMs: NOW,
     ...overrides,
   };
@@ -164,5 +172,69 @@ describe("progressReminderDue", () => {
     expect(
       progressReminderDue(ctx({ toolCalls: steps(5) }, { replyMode: "messages" }), false),
     ).toBeUndefined();
+  });
+});
+
+describe("one rule for Natural lines after the first minute (Fable wave 2 M1)", () => {
+  const minuteOld = { turnStartedAtMs: NOW - 61_000 };
+
+  it("keeps the 45 s gap at turn age 61 s for both message_user and text before a step", () => {
+    // One line posted 4 s ago. The usual rule (three lines once the turn is a minute old) would
+    // let the next one through; Natural replies' own gap holds it.
+    const run = ctx({ ...minuteOld, midTurnProgressCount: 1, lastProgressBeatAt: NOW - 4_000 });
+    expect(durableProgressAllows(run)).toBe(false);
+    expect(canPublishDurableNarration(run)).toBe(false);
+    expect(naturalBeatDue(run, "Second line.")).toBe(false);
+    // The same run without Natural replies keeps the usual rule.
+    const usual = ctx(
+      { ...minuteOld, midTurnProgressCount: 1, lastProgressBeatAt: NOW - 4_000 },
+      { natural: false },
+    );
+    expect(durableProgressAllows(usual)).toBe(true);
+    expect(canPublishDurableNarration(usual)).toBe(true);
+  });
+
+  it("keeps the ceiling of 10 after budget restarts", () => {
+    const run = ctx({
+      ...minuteOld,
+      midTurnProgressCount: NATURAL_PROGRESS_MAX_TOTAL,
+      progressBudgetStart: NATURAL_PROGRESS_MAX_TOTAL,
+      lastProgressBeatAt: NOW - 600_000,
+    });
+    expect(durableProgressAllows(run)).toBe(false);
+    expect(canPublishDurableNarration(run)).toBe(false);
+  });
+
+  it("still lets the answer to a mid-task message through", () => {
+    const run = ctx({
+      ...minuteOld,
+      midTurnProgressCount: 1,
+      lastProgressBeatAt: NOW - 4_000,
+      steeringReplyPending: true,
+    });
+    expect(durableProgressAllows(run)).toBe(true);
+    expect(canPublishDurableNarration(run)).toBe(true);
+  });
+});
+
+describe("a reminded line is never held back (Fable wave 2 M2)", () => {
+  it("posts a first line written after five silent steps, with no opening line", () => {
+    const run = ctx({ toolCalls: steps(5) });
+    expect(progressReminderDue(run, true)).toBeDefined();
+    expect(naturalBeatDue(run, "Found the invoices; checking totals next.")).toBe(true);
+    // Text spanning lines is no line.
+    expect(naturalBeatDue(run, "Found them.\n\nNext: totals.")).toBe(false);
+  });
+});
+
+describe("reminder limits (Fable wave 2 M3, L1)", () => {
+  it("reminds at most PROGRESS_REMINDER_MAX_PER_RUN times a run", () => {
+    const run = ctx();
+    let given = 0;
+    for (let stretch = 1; stretch <= PROGRESS_REMINDER_MAX_PER_RUN + 3; stretch += 1) {
+      run.state.reply.toolCalls.push(...steps(stretch * 5).slice((stretch - 1) * 5));
+      if (progressReminderDue(run, true)) given += 1;
+    }
+    expect(given).toBe(PROGRESS_REMINDER_MAX_PER_RUN);
   });
 });

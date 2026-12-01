@@ -40,6 +40,7 @@ import {
   midTurnProgressBudgetAllows,
   narrationStatusLine,
   naturalProgressAllows,
+  PROGRESS_REMINDER_MAX_PER_RUN,
   PROGRESS_REMINDER_SILENT_MS,
   PROGRESS_REMINDER_SILENT_STEPS,
   USER_PROGRESS_MESSAGE_MAX_LENGTH,
@@ -74,6 +75,7 @@ export async function createReplyState(
     lastProgressBeatAt: Number.NEGATIVE_INFINITY,
     toolCallsAtLastWord: 0,
     lastWordAt: 0,
+    progressReminders: 0,
     workingNotes: [],
     textSinceLastStep: "",
     narrationSoFar: "",
@@ -120,19 +122,16 @@ export function canPublishDurableProgress(reply: ReplyState) {
   );
 }
 
+type NaturalCtx = Pick<
+  RunContext,
+  "bot" | "run" | "source" | "state" | "groupReplyOptional" | "allowSilentEmptyRun"
+>;
+
 /**
- * With the natural turn style on (the bot's turnAcknowledgement), its lines reach the person at
- * once instead of after the first minute, within the same per-run cap. It covers turns the person
- * started and wakes by a teammate's update that ends quietly. A user turn that may still end
- * silently (a group send that named nobody, another person's chat-app message, a group follow-up)
- * keeps the usual timing, so a bot that stays out of it has posted nothing.
+ * Whether this run follows Natural replies' line rules (budget, gap, ceiling) instead of the
+ * usual first-minute timing. See naturalTurnProgressAllows for which runs.
  */
-export function naturalTurnProgressAllows(
-  ctx: Pick<
-    RunContext,
-    "bot" | "run" | "source" | "state" | "groupReplyOptional" | "allowSilentEmptyRun"
-  >,
-) {
+export function naturalRepliesApply(ctx: NaturalCtx) {
   if (ctx.bot.turnAcknowledgement !== true) return false;
   // On a live call the caller hears the run's latest finished message, so an early line would
   // be spoken in place of the answer.
@@ -143,7 +142,29 @@ export function naturalTurnProgressAllows(
     ctx.source.peerMessage,
   );
   if (kind === null) return false;
-  if (kind === "user_turn" && (ctx.groupReplyOptional || ctx.allowSilentEmptyRun)) return false;
+  return !(kind === "user_turn" && (ctx.groupReplyOptional || ctx.allowSilentEmptyRun));
+}
+
+/**
+ * Whether an interim message may be posted now. A Natural replies run uses only its own budget,
+ * gap and ceiling, so the usual rule (three lines once the turn is a minute old) cannot add lines
+ * past them. The answer to a mid-task message passes either way.
+ */
+export function durableProgressAllows(ctx: NaturalCtx) {
+  const { reply } = ctx.state;
+  if (!naturalRepliesApply(ctx)) return canPublishDurableProgress(reply);
+  return reply.steeringReplyPending || naturalTurnProgressAllows(ctx);
+}
+
+/**
+ * With the natural turn style on (the bot's turnAcknowledgement), its lines reach the person at
+ * once instead of after the first minute, within the same per-run cap. It covers turns the person
+ * started and wakes by a teammate's update that ends quietly. A user turn that may still end
+ * silently (a group send that named nobody, another person's chat-app message, a group follow-up)
+ * keeps the usual timing, so a bot that stays out of it has posted nothing.
+ */
+export function naturalTurnProgressAllows(ctx: NaturalCtx) {
+  if (!naturalRepliesApply(ctx)) return false;
   const { reply } = ctx.state;
   return naturalProgressAllows({
     trigger: ctx.run.trigger,
@@ -174,13 +195,13 @@ export function naturalOpeningLineDue(ctx: RunContext, text: string, narrationBe
 }
 
 /**
- * A later Natural replies line written as text before a step. It follows the same budget and gap
- * as one sent with message_user, so both ways of writing it reach the person alike.
+ * A Natural replies line written as text before a step, first or later. It follows the same
+ * budget and gap as one sent with message_user, so both ways of writing it reach the person
+ * alike, and a line the silent-step reminder asks for is never held back.
  */
 export function naturalBeatDue(ctx: RunContext, text: string) {
   return (
     narrationBecomesMessages(ctx) &&
-    ctx.state.reply.midTurnProgressCount > 0 &&
     naturalTurnProgressAllows(ctx) &&
     !text.includes("\n") &&
     text.length <= USER_PROGRESS_MESSAGE_MAX_LENGTH
@@ -258,8 +279,16 @@ export function narrationBecomesMessages(ctx: RunContext) {
   return ctx.replyMode === "chat" && runPromotesMidTurnNarration(ctx.run.trigger);
 }
 
+/**
+ * Whether text before a step may be posted under the usual rule. A Natural replies run posts such
+ * text through naturalBeatDue (one line, its own budget and gap) or as the answer to a mid-task
+ * message, never through the usual first-minute rule.
+ */
 export function canPublishDurableNarration(ctx: RunContext) {
-  return narrationBecomesMessages(ctx) && canPublishDurableProgress(ctx.state.reply);
+  if (!narrationBecomesMessages(ctx)) return false;
+  return naturalRepliesApply(ctx)
+    ? ctx.state.reply.steeringReplyPending
+    : canPublishDurableProgress(ctx.state.reply);
 }
 
 export function flushPendingTools(reply: ReplyState) {
@@ -473,11 +502,13 @@ export async function showNarrationStatus(ctx: RunContext, note: string | undefi
  * The silent-step reminder: once a Natural replies run has made several tool calls, or worked a
  * while, without a word to the person, the model alone is reminded it may write one line. Only
  * when a line would be posted now (budget, gap, run kind), so a line it writes is never thrown
- * away. Once per silent stretch. Pi adds it before the next model request; ACP agents read it in
- * the next tool result.
+ * away. Once per silent stretch, and at most PROGRESS_REMINDER_MAX_PER_RUN times a run, so a long
+ * silent run is not pushed toward routine progress. Pi adds it before the next model request; ACP
+ * agents read it in the next tool result.
  */
 export function progressReminderDue(ctx: RunContext, canMessageUser: boolean): string | undefined {
   const { reply } = ctx.state;
+  if (reply.progressReminders >= PROGRESS_REMINDER_MAX_PER_RUN) return undefined;
   if (!naturalTurnProgressAllows(ctx)) return undefined;
   if (ctx.replyMode === "chat" ? !narrationBecomesMessages(ctx) : !canMessageUser) return undefined;
   const calls = new Set(reply.toolCalls.map((call) => call.executionId)).size;
@@ -490,5 +521,6 @@ export function progressReminderDue(ctx: RunContext, canMessageUser: boolean): s
   }
   reply.toolCallsAtLastWord = calls;
   reply.lastWordAt = now;
+  reply.progressReminders += 1;
   return progressReminderPrompt(ctx.replyMode, canMessageUser);
 }

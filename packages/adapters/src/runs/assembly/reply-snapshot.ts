@@ -35,6 +35,11 @@ const ReplySnapshotSchema = z.object({
   lastSteeringResetAt: z.number().optional(),
   turnStartedAtMs: z.number().optional(),
   shownTextsFrom: z.number().optional(),
+  // The silent-step reminder's state. The silence is saved as a duration, so the time the run sat
+  // paused or queued does not count as the bot being silent while working.
+  toolCallsAtLastWord: z.number().optional(),
+  silentForMs: z.number().optional(),
+  progressReminders: z.number().optional(),
 });
 export type ReplySnapshot = z.infer<typeof ReplySnapshotSchema>;
 
@@ -80,6 +85,9 @@ export function snapshotReply(reply: ReplyState): ReplySnapshot {
     }),
     turnStartedAtMs: reply.turnStartedAtMs,
     shownTextsFrom: reply.shownTextsFrom,
+    toolCallsAtLastWord: reply.toolCallsAtLastWord,
+    silentForMs: Math.max(0, Date.now() - Math.max(reply.lastWordAt, reply.turnStartedAtMs)),
+    progressReminders: reply.progressReminders,
   };
 }
 
@@ -99,8 +107,16 @@ export function restoreReply(reply: ReplyState, saved: unknown, runId: string): 
     );
     return;
   }
-  const { latestScreenshot, toolOutcomes, toolStepCalls, version: _, ...rest } = parsed.data;
+  const {
+    latestScreenshot,
+    toolOutcomes,
+    toolStepCalls,
+    silentForMs,
+    version: _,
+    ...rest
+  } = parsed.data;
   Object.assign(reply, rest);
+  if (silentForMs !== undefined) reply.lastWordAt = Date.now() - silentForMs;
   reply.toolOutcomes = new Map(toolOutcomes);
   reply.toolStepCalls = new Map(toolStepCalls);
   const mimeType = latestScreenshot && storedImageMimeType(latestScreenshot.mimeType);

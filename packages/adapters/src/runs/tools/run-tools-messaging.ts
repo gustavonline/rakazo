@@ -24,9 +24,8 @@ import { startBackgroundHelper } from "../../tasks/background-helpers.js";
 import type { RunContext } from "../assembly/run-context.js";
 import {
   canPostLongTaskHeadsUp,
-  canPublishDurableProgress,
+  durableProgressAllows,
   flushProgress,
-  naturalTurnProgressAllows,
   publishInterimMessage,
   publishMidTurnNarration,
   showNarrationStatus,
@@ -326,12 +325,7 @@ export const messagingTools: ToolHandlers = {
     }
     // An update that can't be a chat message yet is shown as the working line, so the bot has
     // nothing to resend. As the bot's latest word, it becomes the reply if the bot writes none.
-    if (
-      ctx.replyMode === "chat" &&
-      !canPublishDurableProgress(reply) &&
-      !canPostLongTaskHeadsUp(ctx) &&
-      !naturalTurnProgressAllows(ctx)
-    ) {
+    if (ctx.replyMode === "chat" && !durableProgressAllows(ctx) && !canPostLongTaskHeadsUp(ctx)) {
       reply.workingNotes.length = 0;
       reply.lastDiscardedMidTurnNarration = text;
       await showNarrationStatus(ctx, text);

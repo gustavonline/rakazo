@@ -31,6 +31,19 @@ describe("Natural replies beats and rhythm", () => {
         peerMessage: { intent: "result", repliesToRequest: true },
       }),
     ).toBe(TEAMMATE_RELAY_GUIDANCE);
+    expect(TEAMMATE_RELAY_GUIDANCE).toContain(
+      "If more work is needed, carry on and reply when done.",
+    );
+    expect(TEAMMATE_RELAY_GUIDANCE).toContain(
+      "Always put the complete final answer in your normal reply.",
+    );
+    // A status update has not answered yet.
+    expect(
+      runReplyGuidance("bot_message", "chat", {
+        turnAcknowledgement: true,
+        peerMessage: { intent: "status", repliesToRequest: true },
+      }),
+    ).not.toBe(TEAMMATE_RELAY_GUIDANCE);
     // Without the setting, or for a request from the teammate, nothing changes.
     expect(
       runReplyGuidance("bot_message", "chat", {

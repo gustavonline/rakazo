@@ -131,6 +131,8 @@ export interface ReplyState {
   toolCallsAtLastWord: number;
   /** When the run last posted or was reminded (ms), for the silence timer. */
   lastWordAt: number;
+  /** Silent-step reminders given this run; capped by PROGRESS_REMINDER_MAX_PER_RUN. */
+  progressReminders: number;
   /**
    * Notes on steps since the last interim message, in order; they come back as the reply when
    * nothing follows the last step.
@@ -589,6 +591,8 @@ export async function persistTurnCheckpoint(ctx: RunContext, executionId?: strin
   const effects = ctx.state.effects;
   const capture = executionId ? effects.pendingTurnCheckpoints.get(executionId) : undefined;
   if (capture) {
+    // The run pauses on a card, which the person sees: the silence count restarts from it.
+    noteWordToPerson(ctx.state.reply);
     await saveTurnCheckpoint(ctx, capture(), snapshotReply(ctx.state.reply));
   } else if (effects.storedTurnCheckpoint) {
     // Helper calls have no saved turn. An earlier pause's turn must not resume this one.
@@ -702,4 +706,13 @@ export function restoreTurnCheckpointEffects(
     // Decryption happens earlier and must still fail closed.
     return undefined;
   }
+}
+
+/**
+ * A card (question, approval, takeover) is a word to the person: the silence count starts again
+ * from it, so the first step after they answer does not trigger the reminder.
+ */
+export function noteWordToPerson(reply: ReplyState) {
+  reply.lastWordAt = Date.now();
+  reply.toolCallsAtLastWord = new Set(reply.toolCalls.map((call) => call.executionId)).size;
 }

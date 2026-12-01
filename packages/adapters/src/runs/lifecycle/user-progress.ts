@@ -66,6 +66,8 @@ export function naturalProgressAllows(input: {
 export const PROGRESS_REMINDER_SILENT_STEPS = 5;
 /** Or this long since the person last heard from it. */
 export const PROGRESS_REMINDER_SILENT_MS = 90_000;
+/** A run is reminded at most this often, however long it stays silent. */
+export const PROGRESS_REMINDER_MAX_PER_RUN = 3;
 
 /**
  * Whether the run may post another durable interim chat message right now.

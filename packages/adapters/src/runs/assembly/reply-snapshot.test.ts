@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExecutorDeps } from "../executor/executor-deps.js";
 import { createReplyState } from "../lifecycle/run-progress.js";
 import { restoreReply, snapshotReply } from "./reply-snapshot.js";
+import { noteWordToPerson } from "./run-context.js";
 
 const freshReply = () =>
   createReplyState(
@@ -136,5 +137,59 @@ describe("a reply saved with a handed-back turn", () => {
       expect(JSON.stringify(detail)).not.toContain("private");
       vi.restoreAllMocks();
     }
+  });
+});
+
+describe("the silent-step reminder's state across a pause (Fable wave 2 L1)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("restarts the silence at the card and does not count the paused time", async () => {
+    vi.useFakeTimers();
+    const pausedAt = 1_700_000_100_000;
+    vi.setSystemTime(pausedAt);
+    const before = await freshReply();
+    before.turnStartedAtMs = pausedAt - 80_000;
+    for (const id of ["a", "b", "c", "d"])
+      before.toolCalls.push({ label: "Step", executionId: id });
+    before.progressReminders = 2;
+    // The run pauses on a card, which the person sees.
+    noteWordToPerson(before);
+    const saved = JSON.parse(JSON.stringify(snapshotReply(before)));
+    // The person answers ten minutes later.
+    vi.setSystemTime(pausedAt + 600_000);
+    const after = await freshReply();
+    restoreReply(after, saved, "run-1");
+    expect(after.toolCallsAtLastWord).toBe(4);
+    expect(after.lastWordAt).toBe(pausedAt + 600_000);
+    expect(after.progressReminders).toBe(2);
+  });
+
+  it("carries the silence of a turn handed back between steps", async () => {
+    vi.useFakeTimers();
+    const now = 1_700_000_100_000;
+    vi.setSystemTime(now);
+    const before = await freshReply();
+    before.turnStartedAtMs = now - 200_000;
+    before.lastWordAt = now - 50_000;
+    before.toolCallsAtLastWord = 3;
+    const saved = JSON.parse(JSON.stringify(snapshotReply(before)));
+    vi.setSystemTime(now + 5_000);
+    const after = await freshReply();
+    restoreReply(after, saved, "run-1");
+    expect(after.lastWordAt).toBe(now - 45_000);
+    expect(after.toolCallsAtLastWord).toBe(3);
+  });
+
+  it("keeps the fresh attempt's values for a reply saved before these fields", async () => {
+    const before = await freshReply();
+    const saved = JSON.parse(JSON.stringify(snapshotReply(before)));
+    delete saved.toolCallsAtLastWord;
+    delete saved.silentForMs;
+    delete saved.progressReminders;
+    const after = await freshReply();
+    restoreReply(after, saved, "run-1");
+    expect(after.toolCallsAtLastWord).toBe(0);
+    expect(after.progressReminders).toBe(0);
+    expect(after.lastWordAt).toBe(0);
   });
 });

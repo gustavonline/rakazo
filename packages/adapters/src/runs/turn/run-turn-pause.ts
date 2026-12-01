@@ -13,6 +13,7 @@ import { enqueueSteeringContinuation, renewRunLease } from "../lifecycle/run-lif
 import { notifyRun } from "../lifecycle/run-notifications.js";
 import {
   canPublishDurableNarration,
+  naturalBeatDue,
   publishInterimMessage,
   publishMidTurnNarration,
   publishNarrationBeforeAsk,
@@ -102,7 +103,7 @@ export async function pauseForTakeover(ctx: RunContext, event: RuntimeEvent<"tak
   await publishMidTurnNarration(ctx);
   if (reply.assembled.trim()) {
     const narration = clampUserProgressMessage(redactSecrets(reply.assembled, ctx.secrets));
-    if (narration && canPublishDurableNarration(ctx)) {
+    if (narration && (canPublishDurableNarration(ctx) || naturalBeatDue(ctx, narration))) {
       await publishInterimMessage(ctx, narration);
     } else if (narration) {
       reply.discardedMidTurnNarration = true;

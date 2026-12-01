@@ -16,6 +16,7 @@ import {
   holdsTransientProgress,
   mayBeSilentEnding,
   narrationBecomesMessages,
+  naturalBeatDue,
   progressHeldForSilence,
   publishInterimMessage,
   publishMidTurnNarration,
@@ -330,7 +331,7 @@ async function onSteered(ctx: RunContext, event: RuntimeEvent<"steered">) {
     const text = redactSecretsAfter(reply.narrationSoFar, before, ctx.secrets).trim();
     if (
       text.length <= USER_PROGRESS_MESSAGE_MAX_LENGTH &&
-      canPublishDurableNarration(ctx) &&
+      (canPublishDurableNarration(ctx) || naturalBeatDue(ctx, text)) &&
       !mayBeSilentEnding(ctx, text)
     )
       await publishMidTurnNarration(ctx);

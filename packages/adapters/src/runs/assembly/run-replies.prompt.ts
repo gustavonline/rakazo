@@ -48,11 +48,12 @@ export function teammateWakeGuidance(maxLength = messageUserMaxLength()): string
 }
 
 /**
- * A teammate answered this bot's own request, and the bot passes it on (#7). The final reply gets
- * the natural style; the gate that grants early lines (naturalTurnApplies) stays closed, so this
- * changes only how the relay reads.
+ * A teammate sent the result of this bot's own request, and the bot passes it on (#7). Only for
+ * intent `result`: a status update has not answered yet. The final reply gets the natural style;
+ * the gate that grants early lines (naturalTurnApplies) stays closed, so this changes only how the
+ * relay reads.
  */
-export const TEAMMATE_RELAY_GUIDANCE = `A teammate answered a request you made. Pass on what the person needs from it in a short reply in their reply language: lead with the outcome in a sentence or two, then only the details they need and what is still open or unchecked. Do not paste the teammate's whole report or restate what the person already saw.`;
+export const TEAMMATE_RELAY_GUIDANCE = `A teammate sent the result of a request you made. If it completes what was asked, pass on what the person needs from it in a short reply in their reply language: lead with the outcome in a sentence or two, then only the details they need and what is still open or unchecked. Do not paste the teammate's whole report or restate what the person already saw. If more work is needed, carry on and reply when done. Always put the complete final answer in your normal reply.`;
 
 /** A quiet teammate update's ending, without the message_user line. */
 export const TEAMMATE_UPDATE_QUIET_GUIDANCE = `A teammate's update you did not ask for woke you, and the person may not be watching. Routine news, acknowledgements and progress need no word to the person: act on the update if it needs action, and when there is nothing to do, your entire final reply is exactly ${NO_RESPONSE}. Otherwise end with a short written note of what you did; the person may not see it.`;
@@ -160,7 +161,8 @@ export function runReplyGuidance(
   if (
     options?.turnAcknowledgement === true &&
     trigger === "bot_message" &&
-    options.peerMessage?.repliesToRequest === true
+    options.peerMessage?.repliesToRequest === true &&
+    options.peerMessage.intent === "result"
   ) {
     return TEAMMATE_RELAY_GUIDANCE;
   }

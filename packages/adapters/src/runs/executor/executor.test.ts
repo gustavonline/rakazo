@@ -5003,14 +5003,19 @@ describe("Natural replies (turnAcknowledgement)", () => {
   });
 
   it("keeps the usual guidance for a teammate's request or question, and styles the relay of an answer", () => {
-    for (const peerMessage of [
-      { intent: "result" as const, repliesToRequest: true },
-      { intent: "status" as const, repliesToRequest: true },
-    ]) {
-      expect(
-        runReplyGuidance("bot_message", "chat", { turnAcknowledgement: true, peerMessage }),
-      ).toBe(TEAMMATE_RELAY_GUIDANCE);
-    }
+    expect(
+      runReplyGuidance("bot_message", "chat", {
+        turnAcknowledgement: true,
+        peerMessage: { intent: "result", repliesToRequest: true },
+      }),
+    ).toBe(TEAMMATE_RELAY_GUIDANCE);
+    // A status update has not answered the request yet, so it keeps the usual guidance.
+    expect(
+      runReplyGuidance("bot_message", "chat", {
+        turnAcknowledgement: true,
+        peerMessage: { intent: "status", repliesToRequest: true },
+      }),
+    ).toBe(longWorkProgressGuidance());
     for (const peerMessage of [
       { intent: "request" as const },
       { intent: "question" as const },
