@@ -119,6 +119,58 @@ describe("thread event reduction", () => {
     expect(answerableAskMessageIds(asked, "someone-else")).toEqual(new Set());
   });
 
+  it("keeps a secret card answerable while a teammate's message runs and ends beside it", () => {
+    // Z13, 2026-12-01: a bot_message run started 419 ms after the secret card's run paused.
+    const paused = { ...threadRun("paused"), userId: "me" };
+    let state: ThreadSnapshot | null = { ...snapshot([]), run: paused, activeRuns: [paused] };
+    state = reduceThreadSnapshot(
+      state,
+      event({
+        seq: 4,
+        type: "thread.message.created",
+        runId: "paused",
+        payload: {
+          messageId: "secret",
+          role: "bot",
+          blocks: [{ kind: "ask", text: "Save the token", status: "pending", input: "secret" }],
+        },
+      }),
+    );
+    state = reduceThreadSnapshot(
+      state,
+      event({ seq: 5, type: "run.waiting_input", runId: "paused", payload: { userId: "me" } }),
+    );
+    expect(answerableAskMessageIds(state, "me")).toEqual(new Set(["secret"]));
+    state = reduceThreadSnapshot(
+      state,
+      event({
+        seq: 6,
+        type: "run.started",
+        runId: "teammate",
+        payload: { trigger: "bot_message", userId: "me" },
+      }),
+    );
+    expect(answerableAskMessageIds(state, "me")).toEqual(new Set(["secret"]));
+    state = reduceThreadSnapshot(
+      state,
+      event({
+        seq: 7,
+        type: "thread.message.created",
+        runId: "teammate",
+        payload: { messageId: "reply", role: "bot", blocks: [{ kind: "text", text: "Done" }] },
+      }),
+    );
+    state = reduceThreadSnapshot(
+      state,
+      event({ seq: 8, type: "run.completed", runId: "teammate" }),
+    );
+    expect(answerableAskMessageIds(state, "me")).toEqual(new Set(["secret"]));
+    expect(state?.run?.id).toBe("paused");
+    expect(state?.activeRuns?.map((run) => `${run.id}:${run.status}`)).toEqual([
+      "paused:waiting_input",
+    ]);
+  });
+
   it("keeps a private card answerable through a new send receipt and run start", () => {
     const paused = { ...threadRun("paused"), status: "waiting_input" as const };
     const ask = {

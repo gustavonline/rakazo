@@ -26,6 +26,7 @@ import { withLatestStepScreenshot, withRecentTurnImages } from "../turn/run-turn
 import { missingTurnImagesInstruction } from "../turn/run-turn-images.prompt.js";
 import { checkpointAnswerHistory } from "./checkpoint-answer-history.js";
 import { formatCurrentTimeInstruction } from "./current-time.prompt.js";
+import { loadOpenCardNote } from "./open-card-note.js";
 import { loadReplyContext } from "./reply-context.js";
 import type {
   ComputerInstructions,
@@ -404,6 +405,11 @@ export async function buildTurnPrompt(
   const systemStopNote = ownerComputerRoutine
     ? undefined
     : await bestEffort("load how the previous run ended", loadSystemStopNote(deps.prisma, run));
+  // Per-turn: cards an earlier run of this bot left open here, so this turn does not ask again.
+  const openCardNote = await bestEffort(
+    "load cards other runs wait on",
+    loadOpenCardNote(deps.prisma, run),
+  );
   const prompt = [
     replyContext,
     parts.meetingContext,
@@ -423,6 +429,7 @@ export async function buildTurnPrompt(
     lateRoutineNote,
     sharedSpaceNote,
     systemStopNote,
+    openCardNote,
   ]
     .filter(Boolean)
     .join("\n\n");
