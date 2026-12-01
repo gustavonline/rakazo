@@ -1,4 +1,4 @@
-import type { ThreadSnapshot } from "@rakazo/contracts";
+import type { SteeringReceipt, ThreadSnapshot } from "@rakazo/contracts";
 import {
   ACTIVE_RUN_STATUSES,
   BACKGROUND_HELPER_TRIGGER,
@@ -29,7 +29,7 @@ export async function threadSnapshot(
     const core = await deps.prisma.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT id FROM threads WHERE id = ${target.threadId} FOR SHARE`;
-        const [messagePage, last, activeRuns, busyOrFailed, shared, computer, work] =
+        const [messagePage, last, activeRuns, busyOrFailed, shared, computer, work, steering] =
           await Promise.all([
             loadMessagePage(tx, target.threadId, undefined, THREAD_MESSAGE_PAGE_SIZE),
             tx.event.findFirst({
@@ -80,6 +80,7 @@ export async function threadSnapshot(
               botId: target.botId,
               botName: target.bot.name,
             }),
+            steeringReceipts(tx, target.threadId, [target.botId], viewerId),
           ]);
         const run = pickPrimaryPrivateActiveRun(activeRuns) ?? busyOrFailed;
         // A failure only surfaces while it is still the newest terminal run, or a stale
@@ -134,6 +135,7 @@ export async function threadSnapshot(
           shared,
           computer,
           work,
+          steering,
         };
       },
       { timeout: 15_000, maxWait: 5_000 },
@@ -146,6 +148,7 @@ export async function threadSnapshot(
       olderCursor: core.messagePage.olderCursor,
       run: core.run,
       activeRuns: core.activeRuns.map((run) => mapRun(run, core.workingStarts)),
+      steering: core.steering,
       computer: toComputerStatus(target.botId, core.computer, core.work, core.shared, viewerId),
     };
   }
@@ -153,51 +156,53 @@ export async function threadSnapshot(
   const core = await deps.prisma.$transaction(
     async (tx) => {
       await tx.$queryRaw`SELECT id FROM threads WHERE id = ${target.threadId} FOR SHARE`;
-      const [messagePage, last, activeRuns, recentTerminals, memberStatuses] = await Promise.all([
-        loadMessagePage(tx, target.threadId, undefined, THREAD_MESSAGE_PAGE_SIZE),
-        tx.event.findFirst({
-          where: { threadId: target.threadId },
-          orderBy: { seq: "desc" },
-          select: { seq: true },
-        }),
-        tx.run.findMany({
-          where: {
-            AND: [
-              {
-                OR: [
-                  { threadId: target.threadId },
-                  {
-                    trigger: BACKGROUND_HELPER_TRIGGER,
-                    status: "waiting_input",
-                    sourceMessage: { threadId: target.threadId },
-                  },
-                ],
-              },
-            ],
-            status: { in: [...ACTIVE_RUN_STATUSES] },
-            // Waiting peer and ticket asks stay answerable. Busy ticket runs stay off
-            // the transcript; only their waiting_input / waiting_takeover states surface.
-            OR: [
-              { trigger: { notIn: ["bot_message", ...BACKGROUND_RUN_TRIGGERS] } },
-              { status: { in: ["waiting_input", "waiting_takeover"] } },
-            ],
-          },
-          orderBy: { createdAt: "desc" },
-          include: { routine: { select: { name: true } } },
-        }),
-        // Recently updated terminals (completion bumps updatedAt). pickLatestTerminalRun then
-        // ranks by completedAt ?? createdAt so null timestamps cannot revive a stale failure.
-        tx.run.findMany({
-          where: {
-            threadId: target.threadId,
-            trigger: { notIn: ["bot_message", ...BACKGROUND_RUN_TRIGGERS] },
-            status: { in: ["failed", "completed", "cancelled"] },
-          },
-          orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
-          take: 50,
-        }),
-        botRunStatuses(tx, target.memberBotIds),
-      ]);
+      const [messagePage, last, activeRuns, recentTerminals, memberStatuses, steering] =
+        await Promise.all([
+          loadMessagePage(tx, target.threadId, undefined, THREAD_MESSAGE_PAGE_SIZE),
+          tx.event.findFirst({
+            where: { threadId: target.threadId },
+            orderBy: { seq: "desc" },
+            select: { seq: true },
+          }),
+          tx.run.findMany({
+            where: {
+              AND: [
+                {
+                  OR: [
+                    { threadId: target.threadId },
+                    {
+                      trigger: BACKGROUND_HELPER_TRIGGER,
+                      status: "waiting_input",
+                      sourceMessage: { threadId: target.threadId },
+                    },
+                  ],
+                },
+              ],
+              status: { in: [...ACTIVE_RUN_STATUSES] },
+              // Waiting peer and ticket asks stay answerable. Busy ticket runs stay off
+              // the transcript; only their waiting_input / waiting_takeover states surface.
+              OR: [
+                { trigger: { notIn: ["bot_message", ...BACKGROUND_RUN_TRIGGERS] } },
+                { status: { in: ["waiting_input", "waiting_takeover"] } },
+              ],
+            },
+            orderBy: { createdAt: "desc" },
+            include: { routine: { select: { name: true } } },
+          }),
+          // Recently updated terminals (completion bumps updatedAt). pickLatestTerminalRun then
+          // ranks by completedAt ?? createdAt so null timestamps cannot revive a stale failure.
+          tx.run.findMany({
+            where: {
+              threadId: target.threadId,
+              trigger: { notIn: ["bot_message", ...BACKGROUND_RUN_TRIGGERS] },
+              status: { in: ["failed", "completed", "cancelled"] },
+            },
+            orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+            take: 50,
+          }),
+          botRunStatuses(tx, target.memberBotIds),
+          steeringReceipts(tx, target.threadId, target.memberBotIds, viewerId),
+        ]);
       const liveEvents =
         activeRuns.length > 0
           ? await tx.event.findMany({
@@ -235,6 +240,7 @@ export async function threadSnapshot(
             : null,
         liveEvents,
         memberStatuses,
+        steering,
       };
     },
     { timeout: 15_000, maxWait: 5_000 },
@@ -255,7 +261,31 @@ export async function threadSnapshot(
     // still active or start late. A newer completed/cancelled terminal clears it.
     run: core.failedRun ?? (primaryActiveRun ? mapRun(primaryActiveRun, core.workingStarts) : null),
     activeRuns: core.activeRuns.map((run) => mapRun(run, core.workingStarts)),
+    steering: core.steering,
   };
+}
+
+/**
+ * The viewer's messages a busy bot still holds: read once a run took one up, queued until then.
+ * Rows go once their run answers them, so this stays as small as the open work.
+ */
+async function steeringReceipts(
+  tx: Prisma.TransactionClient,
+  threadId: string,
+  botIds: readonly string[],
+  viewerId: string | undefined,
+): Promise<SteeringReceipt[]> {
+  if (!viewerId || botIds.length === 0) return [];
+  const rows = await tx.steeringMessage.findMany({
+    where: { userId: viewerId, botId: { in: [...botIds] }, message: { threadId } },
+    select: { messageId: true, botId: true, runId: true, claimedAt: true },
+    orderBy: [{ message: { seq: "asc" } }, { id: "asc" }],
+  });
+  return rows.map((row) =>
+    row.claimedAt && row.runId
+      ? { messageId: row.messageId, botId: row.botId, state: "read", runId: row.runId }
+      : { messageId: row.messageId, botId: row.botId, state: "queued" },
+  );
 }
 
 /** Keep waiting asks and takeovers in the group headline ahead of newer busy runs. */

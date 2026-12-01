@@ -470,3 +470,20 @@ it("draws a reply's pictures in one row instead of one under another", async () 
   ]);
   expect(new Set(tiles.map((tile) => tile.parentElement)).size).toBe(1);
 });
+
+it("says under a message sent to a busy bot whether a run has read it", () => {
+  const receipt = () => container.querySelector('[data-testid="steering-receipt"]');
+  renderView("user", [{ kind: "text", text: "Also check shipping." }], { steeringState: "queued" });
+  expect(receipt()?.textContent).toBe("Queued");
+  renderView("user", [{ kind: "text", text: "Also check shipping." }], { steeringState: "read" });
+  expect(receipt()?.textContent).toBe("Read");
+  renderView("user", [{ kind: "text", text: "Also check shipping." }], {
+    steeringState: "stopped",
+  });
+  expect(receipt()?.textContent).toBe("Not read, stopped");
+  renderView("user", [{ kind: "text", text: "Also check shipping." }]);
+  expect(receipt()).toBeNull();
+  // Only the person's own messages carry one.
+  renderView("bot", [{ kind: "text", text: "On it." }], { steeringState: "queued" });
+  expect(receipt()).toBeNull();
+});

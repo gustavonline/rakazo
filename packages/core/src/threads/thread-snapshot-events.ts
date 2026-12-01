@@ -1,4 +1,4 @@
-import type { Run, RunStatus, RunTrigger, ThreadMessage } from "@rakazo/contracts";
+import type { Run, RunStatus, RunTrigger, SteeringReceipt, ThreadMessage } from "@rakazo/contracts";
 import { RUN_TRIGGERS } from "@rakazo/contracts";
 import {
   isRunTerminalEvent,
@@ -19,6 +19,7 @@ import {
   isBackgroundRunTrigger,
   QUEUE_HOLDING_RUN_STATUSES,
 } from "../runs/run-state.js";
+import { applySteeringReceiptEvent, keepStoppedReceipts } from "./steering-receipts.js";
 import { takeLiveMessage, updateCloudAgentMessages } from "./thread-message-updates.js";
 
 /** A thread event as a client receives it from the live stream. */
@@ -55,9 +56,11 @@ export type LiveThreadSnapshot = {
   run: LiveThreadRun | null;
   activeRuns?: LiveThreadRun[];
   members?: { botId: string; status?: string }[];
+  steering?: SteeringReceipt[];
 };
 
 const runTriggers = new Set<string>(RUN_TRIGGERS);
+const NO_RECEIPTS: SteeringReceipt[] = [];
 
 export function activeThreadRuns<R extends LiveThreadRun>(
   snapshot: { run: R | null; activeRuns?: R[] } | null,
@@ -76,6 +79,8 @@ export function isThreadSnapshotEvent(event: { type: string }): boolean {
     event.type === "thread.message.created" ||
     event.type === "thread.message.updated" ||
     event.type === "run.started" ||
+    event.type === "run.steering.claimed" ||
+    event.type === "run.steering.released" ||
     event.type === "run.waiting_input" ||
     event.type === "computer.takeover.requested" ||
     event.type === "computer.takeover.released" ||
@@ -92,7 +97,15 @@ export function reduceThreadSnapshot<S extends LiveThreadSnapshot>(
   prev: S | null,
   event: ThreadSnapshotEvent,
 ): S | null {
-  return prev && (reduce(prev, event) as S);
+  if (!prev) return prev;
+  const next = reduce(prev, event);
+  // A refresh can outrun the stream; an event the snapshot already holds changes no receipt.
+  if (event.seq !== undefined && prev.cursor !== undefined && event.seq <= prev.cursor)
+    return next as S;
+  const current = next.steering ?? NO_RECEIPTS;
+  const steering = applySteeringReceiptEvent(current, event);
+  if (steering === current) return next as S;
+  return { ...next, steering, cursor: event.seq ?? next.cursor } as S;
 }
 
 function reduce(prev: LiveThreadSnapshot, event: ThreadSnapshotEvent): LiveThreadSnapshot {
@@ -531,7 +544,14 @@ export function mergeThreadSnapshot<S extends LiveThreadSnapshot>(
   if (prev && prev.threadId === next.threadId && (prev.cursor ?? -1) > (next.cursor ?? -1)) {
     return prev;
   }
-  return mergeThreadHistory(prev, next, preserveLoadedHistory);
+  return withStoppedReceipts(prev, mergeThreadHistory(prev, next, preserveLoadedHistory));
+}
+
+/** Keeps the live-only "stopped" receipts of the same thread across a refresh. */
+function withStoppedReceipts<S extends LiveThreadSnapshot>(prev: S | null, next: S): S {
+  if (!prev || prev.threadId !== next.threadId) return next;
+  const steering = keepStoppedReceipts(prev.steering, next.steering);
+  return steering === next.steering ? next : { ...next, steering };
 }
 
 /**

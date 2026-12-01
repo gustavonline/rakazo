@@ -4688,6 +4688,13 @@ describe("sendUserMessage", () => {
     expect(tx.steeringMessage.create).toHaveBeenCalledWith({
       data: { messageId: "message-1", botId: "bot-1", userId: "user-1", runId: "run-0" },
     });
+    // The chat shows it as queued until a run of the bot reads it.
+    expect(tx.event.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        type: "thread.message.created",
+        payload: expect.objectContaining({ messageId: "message-1", queued: true }),
+      }),
+    });
   });
 
   it.each([
@@ -5419,7 +5426,11 @@ describe("claimSteering", () => {
     expect(tx.event.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         type: "run.steering.claimed",
-        payload: { steeringIds: ["steer-1", "steer-2"], nextMessageSeq: 7 },
+        payload: {
+          steeringIds: ["steer-1", "steer-2"],
+          messageIds: ["message-1", "message-2"],
+          nextMessageSeq: 7,
+        },
       }),
     });
     expect(tx.steeringMessage.updateMany).toHaveBeenCalledWith({

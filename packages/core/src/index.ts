@@ -158,6 +158,7 @@ export * from "./skills/teach-playbook.js";
 export * from "./skills/teach-recording.js";
 export * from "./threads/chat-snooze.js";
 export * from "./threads/run-status-line.js";
+export * from "./threads/steering-receipts.js";
 export * from "./threads/thread-message-updates.js";
 export * from "./threads/thread-scroll.js";
 export * from "./threads/thread-snapshot-events.js";

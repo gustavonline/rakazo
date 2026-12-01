@@ -50,6 +50,19 @@ export const ThreadMessagePageSchema = z.object({
 });
 export type ThreadMessagePage = z.infer<typeof ThreadMessagePageSchema>;
 
+/**
+ * Whether a bot has read a message the person sent while it was busy: queued until a run takes it
+ * up, read once one has. Stopped is live-only: Stop dropped it before any run read it.
+ */
+export const SteeringReceiptSchema = z.object({
+  messageId: Id,
+  botId: Id,
+  state: z.enum(["queued", "read", "stopped"]),
+  /** The run that read it. */
+  runId: Id.optional(),
+});
+export type SteeringReceipt = z.infer<typeof SteeringReceiptSchema>;
+
 export const ThreadSnapshotSchema = z.object({
   threadId: Id,
   cursor: z.number().int().min(-1),
@@ -61,6 +74,8 @@ export const ThreadSnapshotSchema = z.object({
   members: z.array(GroupMemberSchema).optional(),
   run: RunSchema.nullable(),
   activeRuns: z.array(RunSchema).optional(),
+  /** The viewer's messages a busy bot has queued or read but not yet answered. */
+  steering: z.array(SteeringReceiptSchema).optional(),
   computer: ComputerStatusSchema.optional(),
 });
 export type ThreadSnapshot = z.infer<typeof ThreadSnapshotSchema>;

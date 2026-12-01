@@ -635,6 +635,8 @@ export async function sendUserMessage(
           // Carries the call id on the live event so a spoken turn groups into the
           // call card immediately, instead of after a refetch reads the nonce.
           callId: callIdFromClientNonce(message.clientNonce),
+          // Held for the busy bot until one of its runs reads it.
+          ...(createRun && busy ? { queued: true } : {}),
         },
       });
       return { message, task, run, busy, event };

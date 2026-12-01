@@ -168,6 +168,8 @@ async function claimSteeringOnce(
       type: "run.steering.claimed",
       payload: {
         steeringIds: steering.map((item) => item.id),
+        // The messages it took up, so the chat can mark them read.
+        messageIds: steering.map((item) => item.messageId),
         nextMessageSeq,
         ...(delegatedResult
           ? {

@@ -96,13 +96,32 @@ export function cancelThreadRuns(
     });
     const ids = cancelled.map((run) => run.id);
     await clearEndedRunState(tx, ids);
+    let releasedSeq: number | null = null;
     if (!helperMessageId) {
-      await tx.steeringMessage.deleteMany({
-        where: {
-          botId: { in: target.kind === "bot" ? [target.botId] : target.memberBotIds },
-          message: { threadId: target.threadId },
-        },
+      const where = {
+        botId: { in: target.kind === "bot" ? [target.botId] : target.memberBotIds },
+        message: { threadId: target.threadId },
+      };
+      // No run read these, so the chat stops showing them as queued.
+      const unread = await tx.steeringMessage.findMany({
+        where: { ...where, claimedAt: null },
+        select: { botId: true, messageId: true },
+        orderBy: { messageId: "asc" },
       });
+      await tx.steeringMessage.deleteMany({ where });
+      for (const botId of new Set(unread.map((row) => row.botId))) {
+        const event = await appendEventInTransaction(tx, {
+          spaceId: actor.spaceId,
+          threadId: target.threadId,
+          botId,
+          type: "run.steering.released",
+          payload: {
+            messageIds: unread.filter((row) => row.botId === botId).map((row) => row.messageId),
+            dropped: true,
+          },
+        });
+        releasedSeq = event.seq;
+      }
     }
     // Snapshot teardown coordinates before commit. Once cancellation becomes
     // visible, a worker can release its lease immediately; a later lookup would
@@ -125,7 +144,7 @@ export function cancelThreadRuns(
     // whose cursor pointed at one never discards later refreshes as stale.
     // Not for a helper in a thread of its own: in the chat it would read as the bot stopping,
     // and the helper's card update tells the chat instead.
-    let eventSeq: number | null = null;
+    let eventSeq: number | null = releasedSeq;
     for (const run of cancelled) {
       if (run.threadId !== target.threadId) continue;
       const event = await appendEventInTransaction(tx, {

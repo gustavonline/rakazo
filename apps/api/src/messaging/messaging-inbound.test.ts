@@ -2687,7 +2687,10 @@ describe("createMessagingInboundHandler owner commands", () => {
     const cancelRuns = vi.fn(async () => []);
     Object.assign(deps.txMock.run, { updateManyAndReturn: cancelRuns });
     Object.assign(deps.txMock, {
-      steeringMessage: { deleteMany: vi.fn(async () => ({ count: 0 })) },
+      steeringMessage: {
+        findMany: vi.fn(async () => []),
+        deleteMany: vi.fn(async () => ({ count: 0 })),
+      },
     });
     deps.sendUserMessage.mockResolvedValue({ messageId: "msg-1", runId: null, seq: 3 });
     const handle = createMessagingInboundHandler(deps);
@@ -2730,7 +2733,10 @@ describe("createMessagingInboundHandler owner commands", () => {
     const cancelling = deferred<never[]>();
     Object.assign(deps.txMock.run, { updateManyAndReturn: vi.fn(() => cancelling.promise) });
     Object.assign(deps.txMock, {
-      steeringMessage: { deleteMany: vi.fn(async () => ({ count: 0 })) },
+      steeringMessage: {
+        findMany: vi.fn(async () => []),
+        deleteMany: vi.fn(async () => ({ count: 0 })),
+      },
     });
     deps.sendUserMessage.mockResolvedValue({ messageId: "msg-1", runId: "run-1", seq: 3 });
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -2759,7 +2765,10 @@ describe("createMessagingInboundHandler owner commands", () => {
     const cancelRuns = vi.fn(async () => []);
     Object.assign(deps.txMock.run, { updateManyAndReturn: cancelRuns });
     Object.assign(deps.txMock, {
-      steeringMessage: { deleteMany: vi.fn(async () => ({ count: 0 })) },
+      steeringMessage: {
+        findMany: vi.fn(async () => []),
+        deleteMany: vi.fn(async () => ({ count: 0 })),
+      },
     });
     const handle = createMessagingInboundHandler(deps);
     const stop = { ...dmEvent, content: "stop" };

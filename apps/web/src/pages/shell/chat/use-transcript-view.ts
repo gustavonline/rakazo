@@ -126,6 +126,7 @@ export function useTranscriptView({
       workingRoutine: workingRoutineName(workingRuns),
       workingSince: workingSince(workingRuns),
       waitingBots,
+      steering: activeSnapshot?.steering,
       memberName: resolveMemberName,
       peerBot: resolveBot,
     },

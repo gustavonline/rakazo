@@ -10,7 +10,7 @@ import type {
   ThreadMessage,
 } from "@rakazo/contracts";
 import { consecutiveImageRun } from "@rakazo/contracts";
-import type { ChildBotBlock, PeerExchange } from "@rakazo/core";
+import type { ChildBotBlock, PeerExchange, SteeringReceiptState } from "@rakazo/core";
 import { isPeerReceiptBlocks, isToolActivityBlock, otherAuthor } from "@rakazo/core";
 import { BotAvatar, cn, resolvePersonaColorDef } from "@rakazo/ui-web";
 import { UserRound } from "lucide-react";
@@ -98,6 +98,7 @@ export const MessageView = memo(function MessageView({
   onMarkUnread,
   markedUnread = false,
   onReact,
+  steeringState,
 }: {
   artifactTarget: ArtifactTarget;
   canAnswer: boolean;
@@ -155,6 +156,8 @@ export const MessageView = memo(function MessageView({
   onMarkUnread: (message: ThreadMessage) => void;
   markedUnread?: boolean;
   onReact: (message: ThreadMessage, reaction: MessageReaction) => Promise<void>;
+  /** For a message sent while the bot was busy: whether a run has taken it up yet. */
+  steeringState?: SteeringReceiptState;
 }) {
   const { t } = useLingui();
   const isNarration =
@@ -740,6 +743,19 @@ export const MessageView = memo(function MessageView({
           }
           return null;
         })}
+        {message.role === "user" && steeringState ? (
+          <span
+            data-testid="steering-receipt"
+            data-state={steeringState}
+            className="px-1 text-label text-muted-foreground"
+          >
+            {steeringState === "queued"
+              ? t`Queued`
+              : steeringState === "read"
+                ? t`Read`
+                : t`Not read, stopped`}
+          </span>
+        ) : null}
         {hoverAnchorIndex === -1 ? hoverActions : null}
       </div>
       {pageCards}
