@@ -136,7 +136,6 @@ export function useTranscriptView({
       workingPlain: workingRuns.length > 0 && workingRuns.every((run) => plainStepsBot(run.botId)),
       plainStepsBot,
       waitingBots,
-      steering: activeSnapshot?.steering,
       memberName: resolveMemberName,
       peerBot: resolveBot,
     },

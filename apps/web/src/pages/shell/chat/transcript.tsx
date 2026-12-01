@@ -6,7 +6,6 @@ import type {
   ComputerReleaseReason,
   LoginFieldInput,
   MessageReaction,
-  SteeringReceipt,
   ThreadMessage,
 } from "@rakazo/contracts";
 import type { ChildBotBlock, FoldedTranscript, RunWait } from "@rakazo/core";
@@ -18,8 +17,6 @@ import {
   liveActivityLine,
   liveMessageComposing,
   liveWorkingStepOf,
-  messageSteeringState,
-  otherAuthor,
   peerExchangeLines,
   projectBotMentions,
   projectMessageReactions,
@@ -103,7 +100,6 @@ export const Transcript = memo(function Transcript({
   workingPlain = false,
   plainStepsBot,
   waitingBots = [],
-  steering,
   userBubble,
   onCallBack,
   onLoadOlder,
@@ -161,8 +157,6 @@ export const Transcript = memo(function Transcript({
   plainStepsBot?: (botId: string | undefined) => boolean;
   /** Runs paused for someone: what each waits for, shown under the transcript below any open card. */
   waitingBots?: Array<RunWait & { bot: GroupAvatarMember }>;
-  /** Messages sent while a bot was busy, queued or read by its run. */
-  steering?: readonly SteeringReceipt[];
   /** Your bubbles take the bot's color in its own chat. */
   userBubble?: { background: string; foreground: string };
   /** Calls the bot back from a missed call in the transcript. */
@@ -336,13 +330,6 @@ export const Transcript = memo(function Transcript({
   const shownItems = showTail ? items.slice(-FIRST_FRAME_ROWS) : items;
   const continuedSenderIds = continuedSenderMessageIds(shownItems, separatorIds, unreadDividerId);
   const workingStep = workingPlain ? liveWorkingStepOf(messages) : undefined;
-  // "Send now" asks one bot to stop its turn, so it is offered in a bot's own chat only.
-  const sendNowBotId = "botId" in artifactTarget ? artifactTarget.botId : undefined;
-  const sendNow = useCallback(async () => {
-    if (!sendNowBotId) return "nothing_to_send" as const;
-    const { status } = await rpc.threads.sendNow({ botId: sendNowBotId });
-    return status;
-  }, [rpc, sendNowBotId]);
   const workingLabel =
     liveActivityLine(messages) ??
     (workingStep?.kind === "step"
@@ -815,16 +802,6 @@ export const Transcript = memo(function Transcript({
                         separateAnswers={separateAnswers.get(message.id)}
                         meId={meId}
                         markedUnread={message.id === markedUnreadMessageId}
-                        steeringState={messageSteeringState(steering, message.id)}
-                        onSendNow={
-                          running &&
-                          sendNowBotId &&
-                          message.role === "user" &&
-                          // Only your own message: Send now answers the person who presses it.
-                          !otherAuthor(message.author, meId)
-                            ? sendNow
-                            : undefined
-                        }
                         mentions={mentionView.mentions.get(message.id)}
                         pages={pageView.pages.get(message.id)}
                         isPageSuperseded={pageView.isSuperseded}
