@@ -186,7 +186,7 @@ export const STEERING_CONTINUATION_PROMPT = "Respond to the user's steering cont
  * Prompt of the run "Send now" starts: the person cut the working turn off to be read now, so
  * its work is unfinished rather than done. Contains the plain prompt, which test scripts match.
  */
-export const STEERING_INTERRUPTED_CONTINUATION_PROMPT = `The person stopped your previous turn mid-step to send the messages below now; that work is unfinished, not done. ${STEERING_CONTINUATION_PROMPT} Then continue what is still needed, unless they changed the plan.`;
+export const STEERING_INTERRUPTED_CONTINUATION_PROMPT = `The person stopped your previous turn mid-step to send the queued messages now; that work is unfinished, not done. ${STEERING_CONTINUATION_PROMPT} Then continue what is still needed, unless they changed the plan.`;
 
 /**
  * Whether a run reads its chat's whole history from this trigger alone. The creation intro reads

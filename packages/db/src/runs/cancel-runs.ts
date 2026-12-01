@@ -15,12 +15,14 @@ export async function cancelRunsInTransaction<
   >,
   runs: ReadonlyArray<Run>,
   cancelledAt: Date,
+  /** Only runs still in one of these; by default every active run. */
+  statuses: readonly string[] = ACTIVE_RUN_STATUSES,
 ): Promise<Run[]> {
   if (runs.length === 0) return [];
   const cancelledIds = new Set(
     (
       await tx.run.updateManyAndReturn({
-        where: { id: { in: runs.map((run) => run.id) }, status: { in: [...ACTIVE_RUN_STATUSES] } },
+        where: { id: { in: runs.map((run) => run.id) }, status: { in: [...statuses] } },
         data: {
           status: "cancelled",
           completedAt: cancelledAt,

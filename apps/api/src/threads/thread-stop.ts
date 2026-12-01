@@ -310,6 +310,7 @@ export async function sendQueuedNow(
     spaceId: actor.spaceId,
     threadId: target.threadId,
     botId: target.botId,
+    userId: actor.userId,
   });
   if (result.status !== "sent") return { status: result.status };
   await finishThreadStop(deps, actor, target, {

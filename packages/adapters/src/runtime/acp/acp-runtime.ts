@@ -12,7 +12,7 @@ import type {
   AgentRuntime,
   AgentRuntimeEvent,
 } from "@rakazo/adapter-kit";
-import { abortableDelay, pollUntil } from "@rakazo/core";
+import { abortableDelay, pollUntil, STEERING_CONTINUATION_PROMPT } from "@rakazo/core";
 import { bestEffort, getLogger } from "@rakazo/logging";
 import { isTerminatingReplyResult, terminatingReplyText } from "../../approvals/approval-effect.js";
 import { cliEnv, privateFolder } from "../../cli-models/cli-process.js";
@@ -70,6 +70,33 @@ const PROTOCOL_VERSION = 1;
 const MAX_REMEMBERED_REPLIES = 200;
 /** How long a turn that ends early waits for the CLI to settle its cancelled prompt. */
 const CANCEL_GRACE_MS = 3_000;
+
+/**
+ * How long a turn that answers queued messages waits for the chat's session. "Send now" starts it
+ * right after stopping the turn before it, which lets go of the session only after its cancel
+ * grace; without the wait the new turn would get a throwaway session and lose the CLI's context.
+ */
+export const CONTINUATION_SESSION_WAIT_MS = CANCEL_GRACE_MS + 1_000;
+
+/**
+ * Takes the chat's session for this turn. A turn that answers queued messages waits briefly for
+ * a turn that is letting go of it; any other turn that finds it busy (two group turns at once)
+ * gets a session of its own at once.
+ */
+async function claimChatSession(
+  key: string,
+  request: AgentRunRequest,
+  signal: AbortSignal,
+): Promise<boolean> {
+  if (claimSession(key)) return true;
+  if (!request.prompt.includes(STEERING_CONTINUATION_PROMPT)) return false;
+  return pollUntil(() => claimSession(key), {
+    intervalMs: 100,
+    timeoutMs: CONTINUATION_SESSION_WAIT_MS,
+    signal,
+    onTimeout: () => false,
+  });
+}
 
 const agentFolder = privateFolder("rakazo-agent-cli", false);
 
@@ -228,7 +255,7 @@ async function runAcpTurn(
   };
   // Two turns of one chat at once (a group chat can run several) must not share a session: the
   // second gets one of its own from the chat history, removed afterwards like a helper's.
-  const ownsChatSession = !oneShot && claimSession(key);
+  const ownsChatSession = !oneShot && (await claimChatSession(key, request, signal));
   // Taken as the turn starts: only replies written before then can be in its history.
   const includeOwnReplies = ownsChatSession && takeReplyElsewhere(key);
   const disposable = !ownsChatSession;

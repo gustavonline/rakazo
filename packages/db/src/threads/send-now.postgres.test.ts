@@ -64,7 +64,7 @@ describePostgres("Send now (PostgreSQL)", () => {
     });
   });
 
-  async function run(status: string, trigger = "user") {
+  async function run(status: string, trigger = "user", sourceMessageId?: string) {
     const task = await system.task.create({
       data: { spaceId, botId, threadId, userId, prompt: "work", status: "running" },
     });
@@ -78,24 +78,32 @@ describePostgres("Send now (PostgreSQL)", () => {
         status,
         trigger,
         startedAt: new Date(),
+        sourceMessageId,
         leaseOwner: status === "running" ? "worker-1" : null,
         leaseFence: 1,
       },
     });
   }
 
-  async function queued(holdingRunId: string, text = `msg ${randomUUID()}`) {
-    const message = await createThreadMessage(system, {
+  async function userMessage(text = `msg ${randomUUID()}`) {
+    return createThreadMessage(system, {
       threadId,
       role: "user",
       blocks: [{ kind: "text", text }],
     });
+  }
+
+  async function queued(
+    holdingRunId: string | null,
+    { messageId, originTrigger }: { messageId?: string; originTrigger?: string } = {},
+  ) {
+    const id = messageId ?? (await userMessage()).id;
     return system.steeringMessage.create({
-      data: { messageId: message.id, botId, userId, runId: holdingRunId },
+      data: { messageId: id, botId, userId, runId: holdingRunId, originTrigger },
     });
   }
 
-  const input = () => ({ spaceId, threadId, botId });
+  const input = (actor = userId) => ({ spaceId, threadId, botId, userId: actor });
 
   it("stops only the working turn and answers the queued message at once", async () => {
     const paused = await run("waiting_input");
@@ -187,5 +195,99 @@ describePostgres("Send now (PostgreSQL)", () => {
       where: { threadId, status: "waiting_takeover" },
       data: { status: "cancelled" },
     });
+  });
+
+  it("does not restart a continuation over the messages it was made for (Fable wave 2 M5)", async () => {
+    const source = await userMessage("the message the continuation answers");
+    const continuation = await run("running", "user", source.id);
+    await queued(continuation.id, { messageId: source.id });
+
+    await expect(sendSteeringNow(system, input())).resolves.toEqual({
+      status: "nothing_to_send",
+    });
+    const after = await system.run.findUniqueOrThrow({ where: { id: continuation.id } });
+    expect(after.status).toBe("running");
+    const rows = await system.steeringMessage.findMany({ where: { botId } });
+    expect(rows.map((row) => row.runId)).toEqual([continuation.id]);
+  });
+
+  it("sends a newer message bound to the continuation, and releases all of its rows", async () => {
+    const source = await userMessage("first");
+    const continuation = await run("running", "user", source.id);
+    const old = await queued(continuation.id, { messageId: source.id });
+    const newer = await queued(continuation.id);
+
+    const result = await sendSteeringNow(system, input());
+
+    expect(result.status).toBe("sent");
+    if (result.status !== "sent") return;
+    const rows = await system.steeringMessage.findMany({
+      where: { id: { in: [old.id, newer.id] } },
+    });
+    expect(rows.every((row) => row.runId === result.continuationRunId)).toBe(true);
+  });
+
+  it("leaves another member's turn alone (Fable wave 2 M6)", async () => {
+    const working = await run("running");
+    await queued(working.id);
+
+    await expect(sendSteeringNow(system, input(`other-${randomUUID()}`))).resolves.toEqual({
+      status: "busy_elsewhere",
+    });
+    const after = await system.run.findUniqueOrThrow({ where: { id: working.id } });
+    expect(after.status).toBe("running");
+  });
+
+  it("does not cut the turn off for messages from a webhook or a routine", async () => {
+    const working = await run("running");
+    await queued(null, { originTrigger: "webhook" });
+    await queued(null, { originTrigger: "routine" });
+
+    await expect(sendSteeringNow(system, input())).resolves.toEqual({
+      status: "nothing_to_send",
+    });
+    const after = await system.run.findUniqueOrThrow({ where: { id: working.id } });
+    expect(after.status).toBe("running");
+  });
+
+  it("reports nothing to send when the turn already answered the queued message (L9)", async () => {
+    const working = await run("running");
+    const row = await queued(working.id);
+    await claimSteering(system, {
+      threadId,
+      botId,
+      runId: working.id,
+      leaseOwner: "worker-1",
+      leaseFence: 1,
+      seenIds: [],
+    });
+    await createThreadMessage(system, {
+      threadId,
+      role: "bot",
+      botId,
+      runId: working.id,
+      blocks: [{ kind: "text", text: "Yes, Celsius." }],
+    });
+
+    await expect(sendSteeringNow(system, input())).resolves.toEqual({
+      status: "nothing_to_send",
+    });
+    const after = await system.run.findUniqueOrThrow({ where: { id: working.id } });
+    expect(after.status).toBe("running");
+    // Rolled back: the turn settles its own answered message when it ends.
+    await expect(
+      system.steeringMessage.findUnique({ where: { id: row.id } }),
+    ).resolves.not.toBeNull();
+  });
+
+  it("leaves a turn that paused on a card meanwhile waiting (L10)", async () => {
+    const paused = await run("waiting_input");
+    await queued(paused.id);
+
+    await expect(sendSteeringNow(system, input())).resolves.toEqual({
+      status: "nothing_to_send",
+    });
+    const after = await system.run.findUniqueOrThrow({ where: { id: paused.id } });
+    expect(after.status).toBe("waiting_input");
   });
 });

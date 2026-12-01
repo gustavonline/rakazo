@@ -9,12 +9,14 @@ import type {
   AgentRuntimeEvent,
   ConnectorTool,
 } from "@rakazo/adapter-kit";
+import { STEERING_INTERRUPTED_CONTINUATION_PROMPT } from "@rakazo/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { approvalPausedToolResult } from "../../approvals/approval-effect.js";
 import { noteCatalogResolution } from "../../mcp/verbatim-mcp-result.js";
 import { buildApprovalContinuation } from "../../runs/lifecycle/run-effects.js";
 import type { AcpAgentDescriptor } from "./acp-agent.js";
 import { acpAgentRuntime } from "./acp-runtime.js";
+import { claimSession, releaseSession, sessionKey } from "./acp-sessions.js";
 
 const FAKE_AGENT = fileURLToPath(new URL("./fake-acp-agent.test-support.mjs", import.meta.url));
 
@@ -329,6 +331,27 @@ describe("acpAgentRuntime", () => {
     expect(recorded().find((event) => event.type === "tool_result")?.result).toMatchObject({
       isError: true,
     });
+  });
+
+  it("lets a turn answering queued messages wait for the stopped turn's session (Fable wave 2 M7)", async () => {
+    const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
+    const threadId = `thread-${randomUUID()}`;
+    await collect(runtime, request({ threadId, prompt: "weather" }));
+    const key = sessionKey(descriptor().id, "bot-1", threadId);
+    // The stopped turn still holds the session during its cancel grace.
+    expect(claimSession(key)).toBe(true);
+    setTimeout(() => releaseSession(key), 300);
+    await collect(runtime, request({ threadId, prompt: STEERING_INTERRUPTED_CONTINUATION_PROMPT }));
+    expect(requests("session/new")).toHaveLength(1);
+
+    // Any other turn that finds the session busy gets one of its own at once.
+    expect(claimSession(key)).toBe(true);
+    try {
+      await collect(runtime, request({ threadId, prompt: "hello" }));
+    } finally {
+      releaseSession(key);
+    }
+    expect(requests("session/new")).toHaveLength(2);
   });
 
   it("gives a second turn running in the same chat a session of its own", async () => {
