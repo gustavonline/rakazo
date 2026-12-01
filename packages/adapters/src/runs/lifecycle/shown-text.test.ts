@@ -8,10 +8,12 @@ import {
 } from "./shown-text.js";
 
 describe("isRepeat", () => {
-  it("matches the same words despite Markdown, punctuation, case, emoji and line endings", () => {
+  it("matches the same words despite Markdown, punctuation, case and line endings", () => {
     expect(
-      isRepeat("**Blocked:** the login needs a code 🔒", "blocked - the login needs a code."),
+      isRepeat("**Blocked:** the login needs a code 🔒", "blocked - the login needs a code 🔒."),
     ).toBe(true);
+    expect(isRepeat("> - Build ✅️", "build ✅!")).toBe(true);
+    expect(isRepeat("## Status", "Status")).toBe(true);
     expect(isRepeat("Done.", "done")).toBe(true);
     expect(isRepeat("Line one\r\nline two", "line one\nline two")).toBe(true);
   });
@@ -71,6 +73,30 @@ describe("isRepeat", () => {
       "The export has 412 rows and all totals match.",
       "The export has 413 rows and all totals match.",
     ],
+  ])("treats %j as new after %j", (text, shown) => {
+    expect(isRepeat(text, shown)).toBe(false);
+    expect(repeatsShownText(text, [shown])).toBe(false);
+    expect(withoutShownParagraphs(text, [shown])).toBe(text);
+  });
+
+  // Fable's post-deploy review: lines that differ only in a symbol, an emoji or the sign of a
+  // number carry different news.
+  it.each([
+    ["Build ✅", "Build ⏳"],
+    ["Tests ❌", "Tests ✅"],
+    ["Deploy: ✅", "Deploy: ⏳"],
+    ["Temp is 5", "Temp is -5"],
+    ["Temp is -5", "Temp is 5"],
+    ["a < b", "a > b"],
+    ["x == y", "x != y"],
+    ["x = y", "x != y"],
+    ["1 - 1", "1 + 1"],
+    ["€5", "$5"],
+    ["50", "50%"],
+    ["C", "C++"],
+    ["C", "C#"],
+    ["C#", "C++"],
+    ["1. Done", "2. Done"],
   ])("treats %j as new after %j", (text, shown) => {
     expect(isRepeat(text, shown)).toBe(false);
     expect(repeatsShownText(text, [shown])).toBe(false);
@@ -137,6 +163,17 @@ describe("withoutShownParagraphs", () => {
     ]) {
       expect(withoutShownParagraphs(text, [...shown, "Rebase er færdig nu", "yes"])).toBe(text);
     }
+  });
+
+  it("keeps headings and labels, which belong to what follows them", () => {
+    expect(withoutShownParagraphs("Status:\n\n- alt grønt", ["Status:\n\n- tests kører"])).toBe(
+      "Status:\n\n- alt grønt",
+    );
+    expect(withoutShownParagraphs("## Status\n\nAlt er grønt.", ["Status"])).toBe(
+      "## Status\n\nAlt er grønt.",
+    );
+    // A plain repeated sentence is still dropped next to them.
+    expect(withoutShownParagraphs("Done.\n\nStatus:\n\n- ok", ["Done."])).toBe("Status:\n\n- ok");
   });
 
   it("keeps the indentation of the first kept paragraph", () => {

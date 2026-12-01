@@ -406,12 +406,15 @@ async function finalReply(ctx: RunContext) {
     reply.messageSegments.every((block) => block.kind === "text") &&
     (await groupSilenceStillAllowed(ctx));
   const choseNoResponse = isNoResponseReply(reply.assembled, reply.messageSegments);
+  // A stored message without an intent is a request, as in dropShownParagraphs.
+  const peerIntent = ctx.source.peerMessage
+    ? (ctx.source.peerMessage.intent ?? "request")
+    : undefined;
   const silentReply = groupSilentEnd
     ? { assembled: "", blocks: [] }
     : ctx.allowSilentEmptyRun || ctx.groupReplyOptional
       ? stripNoResponseReply(reply.assembled, reply.messageSegments)
-      : (ctx.source.peerMessage?.intent === "request" ||
-            ctx.source.peerMessage?.intent === "question") &&
+      : (peerIntent === "request" || peerIntent === "question") &&
           !reply.publishedMidTurnUserMessage
         ? peerReplyWithoutSentinel(reply.assembled, reply.messageSegments)
         : stripStrayNoResponse(reply.assembled, reply.messageSegments);
@@ -462,7 +465,8 @@ async function finalReply(ctx: RunContext) {
   }
   // A reply that only repeated what the person saw still ends the run: the finish push and the
   // unread mark use the latest line they saw.
-  const shownText = emptiedByRepeat && !text ? (reply.midTurnUserTexts.at(-1) ?? "") : "";
+  const shownText =
+    emptiedByRepeat && !text ? redactSecrets(reply.midTurnUserTexts.at(-1) ?? "", ctx.secrets) : "";
   return { blocks, text, groupSilentEnd, notifyText: text || shownText };
 }
 

@@ -312,7 +312,6 @@ export const messagingTools: ToolHandlers = {
     // told so. An answer to a new mid-task message is compared only with what came after that
     // message, so "Ja" to a second question still reaches the person.
     if (repeatsShownText(text, shownSinceLastMessage(reply))) {
-      reply.steeringReplyPending ||= answering;
       // As before this guard: the person has this exact news, so notes written before it are
       // not a missing answer.
       if (ctx.replyMode === "messages") {

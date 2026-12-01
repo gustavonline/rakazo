@@ -3,18 +3,39 @@ import type { MessageBlock } from "@rakazo/contracts";
 /**
  * Rakazo never shows a person the same news twice in one run: a message_user line, a posted
  * opening line or a paragraph of the final reply that repeats what this run already posted is
- * dropped. Only an exact repeat counts: the same words in the same order once case, punctuation,
- * Markdown, emoji and spacing are set aside. A line that changes even one word is new.
+ * dropped. Only an exact repeat counts: the same words and symbols in the same order once case,
+ * sentence punctuation, Markdown markers and spacing are set aside. A line that changes even one
+ * word, emoji, currency sign, comparison or sign of a number is new.
  */
 
-/** Lowercased words only: Markdown, punctuation, emoji and spacing don't make a text new. */
+/**
+ * Markdown markers at the start of a line: quote, heading and bullet. A numbered item keeps its
+ * number, which may be what changed.
+ */
+const LINE_MARKERS = /^[ \t]*(?:>[ \t]*)*(?:#{1,6}[ \t]+|[-*+][ \t]+)?/gm;
+
+/**
+ * What a text says, token by token: words (with a language suffix such as the ++ of C++ or the #
+ * of C#), symbols and emoji (✅ ❌ ⏳), currency signs, the comparison and arithmetic signs
+ * < > = != + %, and a minus directly before a digit. Everything else, sentence punctuation and the
+ * Markdown markers * _ ~ ` | among them, is set aside.
+ */
+const SHOWN_TOKEN =
+  /[\p{L}\p{N}\p{M}]+(?:\+\+|#(?![\p{L}\p{N}]))?|[\p{So}\p{Sc}]|!?[<>=+%]+|-(?=\p{N})/gu;
+
 function shownKey(text: string): string {
   return (
-    text
-      .normalize("NFKC")
-      .toLowerCase()
-      .match(/[\p{L}\p{N}]+/gu) ?? []
-  ).join(" ");
+    (
+      text
+        .normalize("NFKC")
+        .replace(/\r\n?/g, "\n")
+        // Emoji presentation selectors only choose how ✅ is drawn.
+        .replace(/[\uFE0E\uFE0F]/g, "")
+        .replace(LINE_MARKERS, "")
+        .toLowerCase()
+        .match(SHOWN_TOKEN) ?? []
+    ).join(" ")
+  );
 }
 
 /** True when `text` says word for word what `shown` already said. */
@@ -59,10 +80,13 @@ export function repeatsShownText(text: string, shown: readonly string[]): boolea
 
 /**
  * Paragraphs that are never dropped: quotes (they may quote a shown line on purpose), list items,
- * table rows and indented code. Their meaning depends on what is around them.
+ * table rows, indented code, headings and labels ending in a colon ("Status:"). Their meaning
+ * depends on what is around them, and a heading or label belongs to what follows it.
  */
 function protectedParagraph(paragraph: string): boolean {
-  return /^(?:[ \t]*(?:>|[-*+]\s|\d+[.)]\s|\|)|(?: {4}|\t))/.test(paragraph);
+  return (
+    /^(?:[ \t]*(?:>|#|[-*+]\s|\d+[.)]\s|\|)|(?: {4}|\t))/.test(paragraph) || /:\s*$/.test(paragraph)
+  );
 }
 
 /**

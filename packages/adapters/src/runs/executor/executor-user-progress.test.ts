@@ -2004,6 +2004,15 @@ describe("a stray NO_RESPONSE on runs that must reply", () => {
     },
   );
 
+  it("tells the asker there is nothing new when the stored message has no intent", async () => {
+    vi.mocked(returnBotMessageOutcome).mockClear();
+    const { finalizeRun } = await runTurn("NO_RESPONSE", true, undefined, [], "fyi", {
+      trigger: "bot_message",
+      noIntent: true,
+    });
+    expect(savedText(finalizeRun)).toBe(PEER_NOTHING_NEW_REPLY);
+  });
+
   it("returns a peer request's result without the sentinel", async () => {
     vi.mocked(returnBotMessageOutcome).mockClear();
     const { finalizeRun } = await runTurn("", true, undefined, [], "request", {
@@ -2920,6 +2929,21 @@ describe("the natural turn style (turnAcknowledgement)", () => {
         expect(pushes[0]![2]).toMatchObject({ body: expect.stringContaining("bank login") });
       },
     );
+
+    it("redacts a secret learned later from the finish push that uses the shown line", async () => {
+      results = [];
+      vi.mocked(notifyRun).mockClear();
+      const line = "Blocked: token sk-live-123 is rejected.";
+      await runTurn("", false, undefined, ["sk-live-123"], "fyi", {
+        ...options(modes[0]![1]),
+        runtime: script([{ read: true }, { line }], line),
+      });
+      const pushes = vi
+        .mocked(notifyRun)
+        .mock.calls.filter(([, , message]) => message.kind === "completion");
+      expect(pushes).toHaveLength(1);
+      expect(JSON.stringify(pushes[0]![2])).not.toContain("sk-live-123");
+    });
 
     it("drops a repeat from the shown reply and the returned text alike", async () => {
       results = [];
