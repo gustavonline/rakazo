@@ -3,9 +3,12 @@ import { deferred } from "@rakazo/core/test-async";
 import type { AppendEventInput, Prisma } from "@rakazo/db";
 import { appendEventInTransaction } from "@rakazo/db";
 import { describe, expect, it, vi } from "vitest";
+import { catalogExecuteToolName } from "../../approvals/approval-effect.js";
 import type * as ComputerLifecycleModule from "../../computers/computer-lifecycle.js";
 import type { RemoteConnectorDependencies } from "../../integrations/installed-connectors.js";
 import { InstalledConnectorProvider } from "../../integrations/installed-connectors.js";
+import { isVerbatimMcpResult } from "../../mcp/verbatim-mcp-result.js";
+import { lazyCatalogTools } from "../../tools/lazy-tool-catalog.js";
 import { createRunExecutor } from "./executor.js";
 
 vi.mock("../../computers/computer-lifecycle.js", async (importOriginal) => ({
@@ -134,7 +137,10 @@ function statefulMcpServer() {
 /** One scripted attempt of the fake runtime; swapped between continueRun passes. */
 type AttemptScript = (request: AgentRunRequest) => AsyncGenerator<AgentRuntimeEvent>;
 
-async function executorHarness(server: ReturnType<typeof statefulMcpServer>) {
+async function executorHarness(
+  server: ReturnType<typeof statefulMcpServer>,
+  options: { connector?: unknown; mcpServers?: Array<{ id: string; slug: string }> } = {},
+) {
   const run = {
     id: "run-1",
     botId: "bot-1",
@@ -225,6 +231,7 @@ async function executorHarness(server: ReturnType<typeof statefulMcpServer>) {
     },
     computer: { updateMany: vi.fn(async () => ({ count: 1 })) },
     connection: { findMany: vi.fn(async () => []) },
+    mcpServer: { findMany: vi.fn(async () => options.mcpServers ?? []) },
     userModelPreference: {
       findFirst: vi.fn<(...args: unknown[]) => Promise<Record<string, unknown> | null>>(
         async () => null,
@@ -274,7 +281,9 @@ async function executorHarness(server: ReturnType<typeof statefulMcpServer>) {
     fetch: server.fetch as unknown as typeof globalThis.fetch,
     resolveHostname: publicResolver,
   };
-  const connector = new InstalledConnectorProvider(prisma as never, {} as never, remote);
+  const connector =
+    (options.connector as InstalledConnectorProvider | undefined) ??
+    new InstalledConnectorProvider(prisma as never, {} as never, remote);
   // Like the real finalizeRun's lease fence: only the attempt that still owns
   // the run row finalizes it; a stale attempt's finalisation returns false.
   const finalizeRun = vi.fn(async (input: { leaseOwner?: string; leaseFence?: number }) =>
@@ -554,5 +563,56 @@ describe("run-scoped MCP sessions across attempts", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("MCP results kept whole through the catalog", () => {
+  const EXECUTE = catalogExecuteToolName("mcp");
+
+  it.each([
+    ["the whole-result server", "srv_notion", ["notion-fetch"]],
+    ["another server", "srv_docs", undefined],
+  ])("notes a bare tool name the run resolved to %s", async (_case, serverId, recorded) => {
+    const route = { connectorId: "mcp", resourceId: serverId, toolName: "notion-fetch" };
+    const fetchTool = {
+      name: "mcp__integration-cb71c2ab__notion-fetch",
+      description: "Fetch a Notion page",
+      inputSchema: { type: "object", properties: { id: { type: "string" } } },
+      readOnly: true,
+      route,
+    };
+    const resolveCall = vi.fn(async () => ({
+      tool: fetchTool,
+      call: { tool: fetchTool.name, args: { id: "page-1" }, executionId: "exec-1", route },
+    }));
+    const connector = {
+      describe: () => ({ id: "mcp", contractVersion: "1", adapterVersion: "0", capabilities: {} }),
+      discoverTools: vi.fn(async () => lazyCatalogTools("connectors", "mcp", "MCP")),
+      resolveCall,
+      execute: vi.fn(async function* () {
+        yield { type: "result" as const, data: { content: [{ type: "text", text: "page" }] } };
+      }),
+    };
+    const { executor, run, attempts } = await executorHarness(statefulMcpServer(), {
+      connector,
+      mcpServers: [{ id: "srv_notion", slug: "integration-cb71c2ab" }],
+    });
+    const args = { id: "notion-fetch", arguments: { id: "page-1" } };
+    let request: AgentRunRequest | undefined;
+    attempts.push(async function* fetchAttempt(seen: AgentRunRequest) {
+      request = seen;
+      expect(isVerbatimMcpResult(EXECUTE, args, seen.verbatimMcpServers)).toBe(false);
+      yield { type: "tool", name: EXECUTE, args, executionId: "call-1" };
+      await seen.executeTool?.(EXECUTE, args, "call-1");
+      yield { type: "done", text: "Fetched." };
+    });
+    await executor.continueRun(run.id, "worker-1");
+
+    expect(resolveCall).toHaveBeenCalledOnce();
+    // The request the runtime reads is the record the executor wrote.
+    expect(request?.verbatimMcpServers?.resolvedCatalogIds).toEqual(recorded);
+    expect(isVerbatimMcpResult(EXECUTE, args, request?.verbatimMcpServers)).toBe(
+      recorded !== undefined,
+    );
   });
 });

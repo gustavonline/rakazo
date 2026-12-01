@@ -105,6 +105,8 @@ export async function assembleRunTurn(services: RunExecutorServices, hold: RunHo
   });
   if (!(await turnMayStillStart(hold, { connected }))) return;
   const fallbacks = await loadModelFallbacks(hold, { records, model, capabilities });
+  // The tools record the catalog ids they resolve here, where the runtimes read it.
+  ctx.tools.verbatimMcpServers = fallbacks.verbatimMcpServers;
   return {
     saved,
     records,

@@ -27,6 +27,7 @@ import {
 } from "../../bots/update-bot-patch.js";
 import { validCloudAgentArgs } from "../../cloud-agents/cloud-agent-tools.js";
 import { sanitizeConnectorError } from "../../integrations/connector-safety.js";
+import { noteCatalogResolution } from "../../mcp/verbatim-mcp-result.js";
 import { paidRequestEffect, restorePaidRequest } from "../../payments/paid-request.js";
 import type { PurchaseApproval, UncheckedPress } from "../../payments/purchase-gate.js";
 import {
@@ -164,6 +165,13 @@ export async function resolveToolRequest(
         args = resolved.call.args;
         catalogRemapped = true;
         resolvedTool = resolved.tool;
+        // A catalog id that names no server (a bare tool name) still keeps its server's results whole.
+        if (onCatalogExecuteRoute)
+          noteCatalogResolution(
+            ctx.tools.verbatimMcpServers,
+            connectorCall.args,
+            resolved.tool.route,
+          );
         effectRequest = catalogApprovalRequest(
           connectorCall.tool,
           connectorCall.args,

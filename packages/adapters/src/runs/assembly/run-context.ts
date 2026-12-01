@@ -38,6 +38,7 @@ import { appendOutsideText } from "../../approvals/review-target-sources.js";
 import type { ComputerExecutionLease } from "../../computers/computer-lifecycle.js";
 import type { UnchangedVisualStreak } from "../../computers/screens/computer-tools.js";
 import type { selectRunConnections } from "../../integrations/connection-context.js";
+import type { VerbatimMcpServers } from "../../mcp/verbatim-mcp-result.js";
 import type { RunMediaSources } from "../../media/media-sources.js";
 import type { loadBotMessageContext } from "../../messaging/bot-messages.js";
 import { namedAgentTools } from "../../runtime/pi/tools/pi-runtime-tools.js";
@@ -310,6 +311,8 @@ export interface RunTools {
   disabled: Set<string>;
   connectedPlugins: ReturnType<typeof selectRunConnections>;
   approvedReplays: ApprovedEffectReplayQueue;
+  /** This run's servers whose results stay whole; catalog calls add the ids they resolve to. */
+  verbatimMcpServers?: VerbatimMcpServers;
 }
 
 export type RunTrust = ReturnType<typeof createRunTrustLoaders> & {

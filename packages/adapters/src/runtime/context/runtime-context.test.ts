@@ -480,6 +480,55 @@ describe("runtime context policy", () => {
     expect(text("mail")).toBe(mail);
     expect(text("shell-1")).toContain("[Earlier result shortened after you read it");
   });
+  it("keeps an older catalog result whole when the run resolved its bare tool name to a whole-result server", () => {
+    const { request, context } = fixture(2);
+    const page = `${"header ".repeat(400)}https://notion.example.test/page${" footer".repeat(400)}`;
+    const shellOutput = "synthetic shell output ".repeat(3000);
+    const call = (id: string, name: string, args: Record<string, unknown> = {}) =>
+      ({
+        role: "assistant",
+        content: [{ type: "toolCall", id, name, arguments: args }],
+        timestamp: 101,
+      }) as unknown as Message;
+    const result = (id: string, name: string, body: string) =>
+      ({
+        role: "toolResult",
+        toolCallId: id,
+        toolName: name,
+        content: [{ type: "text", text: body }],
+        isError: false,
+        timestamp: 102,
+      }) as Message;
+    const fetch = { id: "notion-fetch", arguments: { id: "page-1" } };
+    context.messages.push(
+      call("notion", "connectors_execute_tool", fetch),
+      result("notion", "connectors_execute_tool", page),
+      call("other", "connectors_execute_tool", { id: "notion-search", arguments: {} }),
+      result("other", "connectors_execute_tool", page),
+      ...[1, 2, 3, 4].flatMap((n) => [
+        call(`shell-${n}`, "shell"),
+        result(`shell-${n}`, "shell", shellOutput),
+      ]),
+    );
+    const policy = createRuntimeContextPolicy({
+      ...request,
+      contextStrategy: DEFAULT_CONTEXT_STRATEGY,
+      verbatimMcpServers: {
+        ids: ["srv_notion"],
+        slugs: ["integration-cb71c2ab"],
+        resolvedCatalogIds: ["notion-fetch"],
+      },
+    });
+    const prepared = policy.prepareContext(context, { ...model, contextWindow: 100_000 });
+    const text = (id: string) => {
+      const message = prepared.messages.find(
+        (message) => message.role === "toolResult" && message.toolCallId === id,
+      ) as Extract<Message, { role: "toolResult" }>;
+      return message.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+    };
+    expect(text("notion")).toBe(page);
+    expect(text("other")).toContain("[Earlier result shortened after you read it");
+  });
   it.each([65_536, 10_000])(
     "retains individual parallel results within a %i budget",
     (contextWindow) => {

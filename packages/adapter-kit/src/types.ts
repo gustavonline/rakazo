@@ -718,8 +718,15 @@ export interface AgentRunRequest {
   /**
    * MCP servers that must return tool results whole. Direct tools match `slugs`
    * (`mcp__<slug>__<tool>`); catalog calls match `ids` (`<server id>:<tool>`).
+   * `resolvedCatalogIds` holds the other catalog ids this run resolved to one of these servers,
+   * such as a bare tool name or one qualified by the server's name; the run adds them as it
+   * resolves calls.
    */
-  verbatimMcpServers?: { ids: readonly string[]; slugs: readonly string[] };
+  verbatimMcpServers?: {
+    ids: readonly string[];
+    slugs: readonly string[];
+    resolvedCatalogIds?: string[];
+  };
   /** Exclusive workflow cost bucket; retrieval tool turns are detected for answer calls. */
   usageOperationKind?: UsageOperationKind;
   botId: string;

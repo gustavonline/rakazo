@@ -4,6 +4,7 @@ import {
   createApprovedEffectReplayQueue,
   terminatingToolResult,
 } from "../../approvals/approval-effect.js";
+import { isVerbatimMcpResult } from "../../mcp/verbatim-mcp-result.js";
 import { CATALOG_EXECUTE } from "../../tools/lazy-tool-catalog.js";
 
 const audited = vi.hoisted(() => [] as { tool: string; outcome: string; metadata: unknown }[]);
@@ -189,6 +190,49 @@ describe("dispatchTool audit outcomes", () => {
 
     expect(ctx.state.tainted).toBe(true);
   });
+
+  it.each([
+    ["the whole-result server", "srv_notion", true],
+    ["another server", "srv_docs", false],
+  ])(
+    "records a bare catalog tool name that resolved to %s",
+    async (_case, resourceId, recorded) => {
+      const execute = vi.fn(async function* () {
+        yield { type: "result", data: { content: [{ type: "text", text: "page" }] } };
+      });
+      const resolveCall = vi.fn(async () => ({
+        tool: {
+          name: "mcp__integration-cb71c2ab__notion-fetch",
+          route: { connectorId: "mcp", resourceId, toolName: "notion-fetch" },
+        },
+        call: {
+          tool: "mcp__integration-cb71c2ab__notion-fetch",
+          args: { id: "page-1" },
+          executionId: "call-1",
+          route: { connectorId: "mcp", resourceId, toolName: "notion-fetch" },
+        },
+      }));
+      const base = dispatchContext(false);
+      const verbatimMcpServers = { ids: ["srv_notion"], slugs: ["integration-cb71c2ab"] };
+      const ctx = {
+        ...base,
+        deps: { ...base.deps, connector: { execute, resolveCall } },
+        tools: { ...base.tools, verbatimMcpServers },
+      };
+      ctx.tools.connector.set("connectors_execute_tool", {
+        name: "connectors_execute_tool",
+        route: { connectorId: "mcp", toolName: CATALOG_EXECUTE },
+      });
+      const args = { id: "notion-fetch", arguments: { id: "page-1" } };
+
+      await applyTool(ctx as never, "connectors_execute_tool", args, "call-1");
+
+      expect(resolveCall).toHaveBeenCalledOnce();
+      expect(isVerbatimMcpResult("connectors_execute_tool", args, verbatimMcpServers)).toBe(
+        recorded,
+      );
+    },
+  );
 
   it("marks a first-call catalog resolution failure before returning remote schema text", async () => {
     const base = dispatchContext(false);

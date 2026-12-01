@@ -93,4 +93,26 @@ describe("serializeToolResult", () => {
     const text = serializeToolResult({ output: "x".repeat(20_000) }, "current", "shell", {});
     expect(text.length).toBeLessThan(20_000);
   });
+
+  it.each(["current", "retrieval"] as const)(
+    "returns a large MCP catalog result whole once its bare tool name resolved to a whole-result server (%s)",
+    (strategy) => {
+      const page = { content: [{ type: "text", text: "Notion page body. ".repeat(2000) }] };
+      const args = { id: "notion-fetch", arguments: { id: "page-1" } };
+      const servers = { ids: ["srv_notion"], slugs: ["integration-cb71c2ab"] };
+      const shortened = serializeToolResult(
+        page,
+        strategy,
+        "connectors_execute_tool",
+        args,
+        servers,
+      );
+      expect(shortened.length).toBeLessThan(JSON.stringify(page).length);
+      const whole = serializeToolResult(page, strategy, "connectors_execute_tool", args, {
+        ...servers,
+        resolvedCatalogIds: ["notion-fetch"],
+      });
+      expect(JSON.parse(whole)).toEqual(page);
+    },
+  );
 });
