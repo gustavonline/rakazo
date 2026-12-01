@@ -21,6 +21,7 @@ import { publishMessage } from "../assembly/run-messages.js";
 import {
   messageBlocksText,
   naturalTurnApplies,
+  progressReminderPrompt,
   runAllowsSilentEmpty,
   runPromotesMidTurnNarration,
 } from "../assembly/run-replies.prompt.js";
@@ -36,9 +37,11 @@ import {
   clampUserProgressMessage,
   extractNarrationText,
   isUserProgressClientNonce,
-  MID_TURN_PROGRESS_MAX_PER_RUN,
   midTurnProgressBudgetAllows,
   narrationStatusLine,
+  naturalProgressAllows,
+  PROGRESS_REMINDER_SILENT_MS,
+  PROGRESS_REMINDER_SILENT_STEPS,
   USER_PROGRESS_MESSAGE_MAX_LENGTH,
   userProgressClientNonce,
 } from "./user-progress.js";
@@ -68,6 +71,9 @@ export async function createReplyState(
     computerTaskStarted: false,
     steeringResets: 0,
     lastSteeringResetAt: Number.NEGATIVE_INFINITY,
+    lastProgressBeatAt: Number.NEGATIVE_INFINITY,
+    toolCallsAtLastWord: 0,
+    lastWordAt: 0,
     workingNotes: [],
     textSinceLastStep: "",
     narrationSoFar: "",
@@ -86,7 +92,7 @@ export async function createReplyState(
   const priorProgress = await deps.prisma.message.findMany({
     where: { runId: run.id, role: "bot" },
     orderBy: { seq: "asc" },
-    select: { id: true, blocks: true, clientNonce: true },
+    select: { id: true, blocks: true, clientNonce: true, createdAt: true },
   });
   for (const message of priorProgress) {
     if (!isUserProgressClientNonce(message.clientNonce)) continue;
@@ -95,6 +101,9 @@ export async function createReplyState(
     reply.midTurnUserTexts.push(text);
     reply.publishedMidTurnUserMessage = true;
     reply.midTurnProgressCount += 1;
+    // So the gap between lines holds across a pause, as the count does.
+    const postedAt = message.createdAt instanceof Date ? message.createdAt.getTime() : Number.NaN;
+    if (Number.isFinite(postedAt)) reply.lastProgressBeatAt = postedAt;
   }
   return reply;
 }
@@ -135,7 +144,15 @@ export function naturalTurnProgressAllows(
   );
   if (kind === null) return false;
   if (kind === "user_turn" && (ctx.groupReplyOptional || ctx.allowSilentEmptyRun)) return false;
-  return progressSinceBudgetStart(ctx.state.reply) < MID_TURN_PROGRESS_MAX_PER_RUN;
+  const { reply } = ctx.state;
+  return naturalProgressAllows({
+    trigger: ctx.run.trigger,
+    sinceBudgetStart: progressSinceBudgetStart(reply),
+    total: reply.midTurnProgressCount,
+    lastBeatAtMs: reply.lastProgressBeatAt,
+    nowMs: Date.now(),
+    steeringReplyPending: reply.steeringReplyPending,
+  });
 }
 
 /**
@@ -151,6 +168,20 @@ export function naturalOpeningLineDue(ctx: RunContext, text: string, narrationBe
     reply.midTurnProgressCount === 0 &&
     !narrationBefore.trim() &&
     new Set(reply.toolCalls.map((call) => call.executionId)).size <= 1 &&
+    !text.includes("\n") &&
+    text.length <= USER_PROGRESS_MESSAGE_MAX_LENGTH
+  );
+}
+
+/**
+ * A later Natural replies line written as text before a step. It follows the same budget and gap
+ * as one sent with message_user, so both ways of writing it reach the person alike.
+ */
+export function naturalBeatDue(ctx: RunContext, text: string) {
+  return (
+    narrationBecomesMessages(ctx) &&
+    ctx.state.reply.midTurnProgressCount > 0 &&
+    naturalTurnProgressAllows(ctx) &&
     !text.includes("\n") &&
     text.length <= USER_PROGRESS_MESSAGE_MAX_LENGTH
   );
@@ -208,6 +239,9 @@ export async function publishInterimMessage(ctx: RunContext, text: string, markU
   );
   reply.midTurnUserTexts.push(text);
   reply.publishedMidTurnUserMessage = true;
+  reply.lastProgressBeatAt = Date.now();
+  reply.lastWordAt = reply.lastProgressBeatAt;
+  reply.toolCallsAtLastWord = new Set(reply.toolCalls.map((call) => call.executionId)).size;
   // Text held back earlier is older than what the person now has, so it is no reply.
   reply.lastDiscardedMidTurnNarration = "";
   if (run.trigger === "messaging" && !ctx.source.channelId) {
@@ -364,6 +398,7 @@ export async function publishMidTurnNarration(
     text.length <= USER_PROGRESS_MESSAGE_MAX_LENGTH &&
     (canPublishDurableNarration(ctx) ||
       (openingLine && naturalOpeningLineDue(ctx, text, narrationBefore)) ||
+      (openingLine && naturalBeatDue(ctx, text)) ||
       (beforeConnectCard && narrationBecomesMessages(ctx)))
   ) {
     reply.workingNotes.length = 0;
@@ -432,4 +467,28 @@ export async function showNarrationStatus(ctx: RunContext, note: string | undefi
     runId,
     payload: { reset: true, text: narrationStatusLine(note), activity: true },
   });
+}
+
+/**
+ * The silent-step reminder: once a Natural replies run has made several tool calls, or worked a
+ * while, without a word to the person, the model alone is reminded it may write one line. Only
+ * when a line would be posted now (budget, gap, run kind), so a line it writes is never thrown
+ * away. Once per silent stretch. Pi adds it before the next model request; ACP agents read it in
+ * the next tool result.
+ */
+export function progressReminderDue(ctx: RunContext, canMessageUser: boolean): string | undefined {
+  const { reply } = ctx.state;
+  if (!naturalTurnProgressAllows(ctx)) return undefined;
+  if (ctx.replyMode === "chat" ? !narrationBecomesMessages(ctx) : !canMessageUser) return undefined;
+  const calls = new Set(reply.toolCalls.map((call) => call.executionId)).size;
+  const silentSteps = calls - reply.toolCallsAtLastWord;
+  if (silentSteps < 1) return undefined;
+  const now = Date.now();
+  const silentMs = now - Math.max(reply.lastWordAt, reply.turnStartedAtMs);
+  if (silentSteps < PROGRESS_REMINDER_SILENT_STEPS && silentMs < PROGRESS_REMINDER_SILENT_MS) {
+    return undefined;
+  }
+  reply.toolCallsAtLastWord = calls;
+  reply.lastWordAt = now;
+  return progressReminderPrompt(ctx.replyMode, canMessageUser);
 }

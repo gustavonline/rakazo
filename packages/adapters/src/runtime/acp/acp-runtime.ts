@@ -293,7 +293,13 @@ async function runAcpTurn(
         if (isTerminatingReplyResult(result)) {
           terminatedReply = terminatingReplyText(result) ?? terminatedReply;
         }
-        return toolResult(result, finished);
+        // The CLI owns its loop, so the silent-step reminder rides on the tool result, the one
+        // place it reads from Rakazo between steps.
+        const reminder =
+          signal.aborted || cancelled || host.pausePending || terminatedReply !== undefined
+            ? undefined
+            : request.progressReminderDue?.();
+        return toolResult(result, [finished, reminder].filter(Boolean).join("\n\n") || undefined);
       } catch (error) {
         return errorResult(
           sanitizeSensitiveText(error instanceof Error ? error.message : String(error)),

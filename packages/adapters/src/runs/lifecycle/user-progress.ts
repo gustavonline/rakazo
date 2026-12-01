@@ -29,6 +29,45 @@ export const STEERING_RESET_MIN_GAP_MS = 60_000;
 export const MID_TURN_PROGRESS_MAX_PER_RUN = 3;
 
 /**
+ * With Natural replies a bot may post more short lines, spaced apart: CopilotKit's milestone
+ * beats. A chat app pushes each one to a phone, so a run it started gets fewer.
+ */
+export const NATURAL_PROGRESS_MAX_PER_RUN = 6;
+export const NATURAL_PROGRESS_MAX_PER_MESSAGING_RUN = 3;
+/** However often the person's mid-task messages restart the budget, a run posts at most this many. */
+export const NATURAL_PROGRESS_MAX_TOTAL = 10;
+/** Natural lines after the first are this far apart, except the answer to a mid-task message. */
+export const NATURAL_PROGRESS_MIN_GAP_MS = 45_000;
+
+/** Whether a Natural replies line may be posted now. */
+export function naturalProgressAllows(input: {
+  trigger: string;
+  /** Lines since the budget last restarted. */
+  sinceBudgetStart: number;
+  /** All lines this run posted. */
+  total: number;
+  lastBeatAtMs: number;
+  nowMs: number;
+  steeringReplyPending: boolean;
+}): boolean {
+  const cap =
+    input.trigger === "messaging"
+      ? NATURAL_PROGRESS_MAX_PER_MESSAGING_RUN
+      : NATURAL_PROGRESS_MAX_PER_RUN;
+  if (input.sinceBudgetStart >= cap || input.total >= NATURAL_PROGRESS_MAX_TOTAL) return false;
+  return (
+    input.steeringReplyPending ||
+    input.total === 0 ||
+    input.nowMs - input.lastBeatAtMs >= NATURAL_PROGRESS_MIN_GAP_MS
+  );
+}
+
+/** Tool steps without a word to the person before the bot is reminded it may write one. */
+export const PROGRESS_REMINDER_SILENT_STEPS = 5;
+/** Or this long since the person last heard from it. */
+export const PROGRESS_REMINDER_SILENT_MS = 90_000;
+
+/**
  * Whether the run may post another durable interim chat message right now.
  * Short turns stay silent in durable chat; long turns keep a few replyable
  * beats without flooding the thread.

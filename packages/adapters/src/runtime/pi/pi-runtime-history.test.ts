@@ -332,6 +332,31 @@ describe("Pi history replay", () => {
     expect(String(steered[1]!.content)).not.toContain("[User]");
   });
 
+  it("gives the model a due progress reminder before its next request, after any steering", async () => {
+    const claims = [
+      [],
+      [{ id: "c1", messageId: "s1", text: "Also check B.", origin: "user" as const }],
+    ];
+    const reminders = ["Reminder: say how it is going.", undefined];
+    const progressReminderDue = vi.fn(() => reminders.shift());
+    await replay({
+      prompt: "Check A.",
+      claimSteering: async () => claims.shift() ?? [],
+      progressReminderDue,
+    });
+    // A mid-task message is the turn boundary's news; the reminder waits.
+    const steered = (await captured.options!.prepareNextTurnWithContext!())?.messages ?? [];
+    expect(steered.map((message) => message.content)).toEqual([
+      expect.stringContaining("Also check B."),
+    ]);
+    expect(progressReminderDue).not.toHaveBeenCalled();
+    const reminded = (await captured.options!.prepareNextTurnWithContext!())?.messages ?? [];
+    expect(reminded).toEqual([
+      expect.objectContaining({ role: "user", content: "Reminder: say how it is going." }),
+    ]);
+    expect(await captured.options!.prepareNextTurnWithContext!()).toBeUndefined();
+  });
+
   it("asks for one answer when several of the person's messages arrive mid-run at once", async () => {
     const claims = [
       [],

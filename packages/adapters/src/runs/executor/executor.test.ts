@@ -49,6 +49,7 @@ import {
   ROUTINE_SILENT_REPLY_GUIDANCE,
   replyGuidanceForOfferedTools,
   runReplyGuidance,
+  TEAMMATE_RELAY_GUIDANCE,
   TEAMMATE_UPDATE_QUIET_GUIDANCE,
   TURN_ACKNOWLEDGEMENT_GUIDANCE,
   teammateWakeGuidance,
@@ -4969,11 +4970,11 @@ describe("Natural replies (turnAcknowledgement)", () => {
         "in your own words, not a stock confirmation, what you understood and check first; name the work, not tools; for a long job, add the expected time.",
       );
       expect(guidance).toContain("that line says who gets it and what comes back");
-      expect(guidance).toContain("only for a plan-changing finding, a failure, or a decision");
+      expect(guidance).toContain("when you finish a milestone, hit a problem, need a decision");
       expect(guidance).toContain("when they ask for no status line or progress updates");
       expect(guidance).not.toContain("never to announce");
     }
-    expect(turnAcknowledgementGuidance()).toContain("Send such a later line with message_user");
+    expect(turnAcknowledgementGuidance()).toContain("or send it with message_user");
     expect(turnAcknowledgementMessagesGuidance()).toContain(
       "before the first tool call, call message_user",
     );
@@ -5001,12 +5002,18 @@ describe("Natural replies (turnAcknowledgement)", () => {
     );
   });
 
-  it("keeps the usual guidance for a teammate's request, question or answer to the bot's own request", () => {
+  it("keeps the usual guidance for a teammate's request or question, and styles the relay of an answer", () => {
+    for (const peerMessage of [
+      { intent: "result" as const, repliesToRequest: true },
+      { intent: "status" as const, repliesToRequest: true },
+    ]) {
+      expect(
+        runReplyGuidance("bot_message", "chat", { turnAcknowledgement: true, peerMessage }),
+      ).toBe(TEAMMATE_RELAY_GUIDANCE);
+    }
     for (const peerMessage of [
       { intent: "request" as const },
       { intent: "question" as const },
-      { intent: "result" as const, repliesToRequest: true },
-      { intent: "status" as const, repliesToRequest: true },
       undefined,
     ]) {
       const guidance = runReplyGuidance("bot_message", "chat", {
@@ -5054,6 +5061,6 @@ describe("Natural replies (turnAcknowledgement)", () => {
       .join("\n");
     expect(TURN_ACKNOWLEDGEMENT_GUIDANCE).not.toContain("message_user");
     expect(text).toContain(TURN_ACKNOWLEDGEMENT_GUIDANCE);
-    expect(text).not.toContain("Send such a later line with message_user");
+    expect(text).not.toContain("or send it with message_user");
   });
 });

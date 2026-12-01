@@ -125,6 +125,12 @@ export interface ReplyState {
   computerTaskStarted: boolean;
   steeringResets: number;
   lastSteeringResetAt: number;
+  /** When the run last posted an interim message (ms); rebuilt from stored messages on resume. */
+  lastProgressBeatAt: number;
+  /** Tool calls the run had made at its last interim message or reminder, for the silent-step count. */
+  toolCallsAtLastWord: number;
+  /** When the run last posted or was reminded (ms), for the silence timer. */
+  lastWordAt: number;
   /**
    * Notes on steps since the last interim message, in order; they come back as the reply when
    * nothing follows the last step.

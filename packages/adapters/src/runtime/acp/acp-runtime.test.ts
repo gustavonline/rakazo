@@ -258,6 +258,30 @@ describe("acpAgentRuntime", () => {
     expect(requests("session/prompt")).toHaveLength(0);
   });
 
+  it("hands the agent a due progress reminder in the next tool result", async () => {
+    const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
+    const progressReminderDue = vi.fn(() => "Reminder: tell them how it is going.");
+    const { error } = await collect(
+      runtime,
+      request({ prompt: "What is the weather?", progressReminderDue }),
+    );
+    expect(error).toBeUndefined();
+    const result = recorded().find((event) => event.type === "tool_result")?.result as {
+      content: Array<{ text?: string }>;
+    };
+    expect(result.content.map((part) => part.text)).toEqual([
+      '{"forecast":"sunny"}',
+      "Reminder: tell them how it is going.",
+    ]);
+  });
+
+  it("asks for no reminder after a tool that paused the turn", async () => {
+    const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
+    const progressReminderDue = vi.fn(() => "Reminder");
+    await collect(runtime, request({ prompt: "Send a note", progressReminderDue }));
+    expect(progressReminderDue).not.toHaveBeenCalled();
+  });
+
   it("starts a new session with the chat so far, and continues it with only what is new", async () => {
     const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
     const threadId = `thread-${randomUUID()}`;

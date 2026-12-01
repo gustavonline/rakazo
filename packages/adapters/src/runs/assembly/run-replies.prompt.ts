@@ -5,6 +5,7 @@ import {
   isConversationalRun,
   isQuietPeerUpdate,
 } from "@rakazo/core";
+import { automated } from "../../messaging/automated-messages.prompt.js";
 import { messageUserMaxLength } from "../lifecycle/user-progress.js";
 import { NO_RESPONSE } from "./silent-reply.js";
 
@@ -24,15 +25,15 @@ export function messagesModeReplyGuidance(maxLength = messageUserMaxLength()): s
  * when message_user is turned off.
  */
 export const TURN_ACKNOWLEDGEMENT_GUIDANCE =
-  "Answer in plain words, shortest complete answer first; no filler, apologies, or recaps. If no tool is needed, just answer. Otherwise write one line before the first tool call: in your own words, not a stock confirmation, what you understood and check first; name the work, not tools; for a long job, add the expected time. When you hand work to a teammate, that line says who gets it and what comes back. Keep it to one line; Rakazo shows it at once unless this turn may end without a reply, such as a group message that named nobody. After it, no preambles: write to the person again before the result only for a plan-changing finding, a failure, or a decision they must make, never for routine progress. End with the result, a few words for each technical term, what you could not check, and anything a read-only task still wrote, such as temp files. Until a teammate replies, say you wait; never claim a reply or a check you have no result for. Match the person's tone and length; keep the reply short, not the work. Write these lines in the person's reply language. Thinking stays private. The person's instructions come first: when they ask for no status line or progress updates, write none and give only the result.";
+  "Answer in plain words, shortest complete answer first; no filler, apologies, or recaps. If no tool is needed, just answer. Otherwise write one line before the first tool call: in your own words, not a stock confirmation, what you understood and check first; name the work, not tools; for a long job, add the expected time. When you hand work to a teammate, that line says who gets it and what comes back. Keep it to one line; Rakazo shows it at once unless this turn may end without a reply, such as a group message that named nobody. After it, no preambles. During long work, write one more short line when you finish a milestone, hit a problem, need a decision, or the work will take longer than expected: what is done or wrong and what comes next. Never routine step-by-step progress. End with the result: lead with the answer in a sentence or two, then only what they need; a list only for several separate items, no headings for a short answer; a few words for each technical term, what you could not check, and anything a read-only task still wrote, such as temp files. Until a teammate replies, say you wait; never claim a reply or a check you have no result for. Match the person's tone and length; keep the reply short, not the work. Write these lines in the person's reply language. Thinking stays private. The person's instructions come first: when they ask for no status line or progress updates, write none and give only the result.";
 
 /** The natural turn style in chat mode: the base plus how a later line reaches the person at once. */
 export function turnAcknowledgementGuidance(maxLength = messageUserMaxLength()): string {
-  return `${TURN_ACKNOWLEDGEMENT_GUIDANCE} Send such a later line with message_user, one short sentence under ${maxLength} characters; text between tool calls is not shown until the turn ends. Never put the result in message_user. Never repeat what the person already saw in this turn: the final reply holds only what is new, and Rakazo drops a repeated line or paragraph.`;
+  return `${TURN_ACKNOWLEDGEMENT_GUIDANCE} Write such a later line as one line of text before your next tool call, or send it with message_user; either way it is one short sentence under ${maxLength} characters, Rakazo shows it at once, and lines too close together wait. Never put the result in such a line. Never repeat what the person already saw in this turn: the final reply holds only what is new, and Rakazo drops a repeated line or paragraph.`;
 }
 
 export function turnAcknowledgementMessagesGuidance(maxLength = messageUserMaxLength()): string {
-  return `Text you write while working is private and never shown to the person. Answer in plain words, shortest complete answer first; no filler, apologies, or recaps. If no tool is needed, just answer. Otherwise, before the first tool call, call message_user with one line: in your own words, not a stock confirmation, what you understood and check first; name the work, not tools; for a long job, add the expected time. When you hand work to a teammate, that line says who gets it and what comes back. After it, call message_user again only for a plan-changing finding, a failure, or a decision the person must make, never for routine progress. Keep each under ${maxLength} characters and in the person's reply language. Your final answer, the text you write after your last tool call, is shown: keep it short and put the complete result there, never in message_user, with a few words for each technical term and what you could not check. Until a teammate replies, say you wait. The person's instructions come first: when they ask for no status line or progress updates, send none and give only the result. Never repeat what the person already saw in this turn: the final reply holds only what is new, and Rakazo drops a repeated line or paragraph.`;
+  return `Text you write while working is private and never shown to the person. Answer in plain words, shortest complete answer first; no filler, apologies, or recaps. If no tool is needed, just answer. Otherwise, before the first tool call, call message_user with one line: in your own words, not a stock confirmation, what you understood and check first; name the work, not tools; for a long job, add the expected time. When you hand work to a teammate, that line says who gets it and what comes back. During long work, call message_user again when you finish a milestone, hit a problem, need a decision, or the work will take longer than expected: what is done or wrong and what comes next. Never routine step-by-step progress. Keep each under ${maxLength} characters and in the person's reply language. Your final answer, the text you write after your last tool call, is shown: keep it short, lead with the answer in a sentence or two, use a list only for several separate items, and put the complete result there, never in message_user, with a few words for each technical term and what you could not check. Until a teammate replies, say you wait. The person's instructions come first: when they ask for no status line or progress updates, send none and give only the result. Never repeat what the person already saw in this turn: the final reply holds only what is new, and Rakazo drops a repeated line or paragraph.`;
 }
 
 /**
@@ -45,6 +46,13 @@ export function turnAcknowledgementMessagesGuidance(maxLength = messageUserMaxLe
 export function teammateWakeGuidance(maxLength = messageUserMaxLength()): string {
   return `${TEAMMATE_UPDATE_QUIET_GUIDANCE} When it changes the plan, reports a failure, or needs the person's decision, first call message_user with one short line under ${maxLength} characters in the person's reply language: what changed and what you do now. Rakazo shows it at once. Send at most one such line unless something new changes the plan again, and never put a full result or report in it.`;
 }
+
+/**
+ * A teammate answered this bot's own request, and the bot passes it on (#7). The final reply gets
+ * the natural style; the gate that grants early lines (naturalTurnApplies) stays closed, so this
+ * changes only how the relay reads.
+ */
+export const TEAMMATE_RELAY_GUIDANCE = `A teammate answered a request you made. Pass on what the person needs from it in a short reply in their reply language: lead with the outcome in a sentence or two, then only the details they need and what is still open or unchecked. Do not paste the teammate's whole report or restate what the person already saw.`;
 
 /** A quiet teammate update's ending, without the message_user line. */
 export const TEAMMATE_UPDATE_QUIET_GUIDANCE = `A teammate's update you did not ask for woke you, and the person may not be watching. Routine news, acknowledgements and progress need no word to the person: act on the update if it needs action, and when there is nothing to do, your entire final reply is exactly ${NO_RESPONSE}. Otherwise end with a short written note of what you did; the person may not see it.`;
@@ -149,6 +157,13 @@ export function runReplyGuidance(
       : null;
   // A bot message run is always in chat mode (runReplyMode).
   if (natural === "teammate_wake") return teammateWakeGuidance();
+  if (
+    options?.turnAcknowledgement === true &&
+    trigger === "bot_message" &&
+    options.peerMessage?.repliesToRequest === true
+  ) {
+    return TEAMMATE_RELAY_GUIDANCE;
+  }
   if (replyMode === "messages") {
     return natural ? turnAcknowledgementMessagesGuidance() : messagesModeReplyGuidance();
   }
@@ -277,4 +292,20 @@ export function midTaskMessageFromPrompt(
   origin: keyof typeof MID_TASK_SOURCES | undefined,
 ): string {
   return `A message arrived from ${MID_TASK_SOURCES[origin ?? "member"]} while you were working:\n\n${text}`;
+}
+
+/**
+ * The silent-step reminder, for the model only (CopilotKit's progress reminder). It says when a
+ * line is worth writing and how it reaches the person, which depends on the reply mode.
+ */
+export function progressReminderPrompt(replyMode: ReplyMode, canMessageUser: boolean): string {
+  const how =
+    replyMode === "messages"
+      ? " with message_user"
+      : canMessageUser
+        ? ", as one line of text before your next tool call or with message_user"
+        : ", as one line of text before your next tool call";
+  return automated(
+    `You have worked a while without a word to the person. If you reached a milestone, hit a problem, or this will take longer than they would expect, tell them in one short line now${how}: what is done or wrong and what comes next. Otherwise carry on without one; never send routine progress, and never put the result in that line.`,
+  );
 }

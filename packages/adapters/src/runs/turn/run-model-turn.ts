@@ -22,6 +22,7 @@ import {
 import type { RunExecutorServices, RunHold } from "../lifecycle/run-attempt.js";
 import { completeRun } from "../lifecycle/run-complete.js";
 import { failRun, handoffEndedTurn, requeueRunAfterDatabaseOutage } from "../lifecycle/run-fail.js";
+import { progressReminderDue } from "../lifecycle/run-progress.js";
 import { searchRunTools } from "../tools/run-tool-search.js";
 import { followUpsOffered, offeredFleetTools } from "../tools/run-tool-selection.js";
 import { applyTool } from "../tools/run-tools.js";
@@ -379,6 +380,11 @@ function modelTurnRequest(
       );
       return audited;
     },
+    progressReminderDue: () =>
+      progressReminderDue(
+        ctx,
+        tools.some((tool) => tool.name === "message_user"),
+      ),
     claimSteering: (seenIds) =>
       claimRunSteering(
         deps,

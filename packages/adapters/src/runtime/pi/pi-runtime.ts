@@ -767,7 +767,7 @@ export class PiAgentRuntime implements AgentRuntime {
                   ),
                 }
               : undefined;
-            if (!request.claimSteering) return update;
+            if (!request.claimSteering && !request.progressReminderDue) return update;
             if (
               turnSignal?.aborted ||
               isTurnEndingAfterToolBatch({
@@ -777,8 +777,18 @@ export class PiAgentRuntime implements AgentRuntime {
               })
             )
               return update;
-            const steering = await request.claimSteering([...seenSteeringIds]);
-            if (steering.length === 0) return update;
+            const steering = request.claimSteering
+              ? await request.claimSteering([...seenSteeringIds])
+              : [];
+            if (steering.length === 0) {
+              // For the model alone, between steps, when the person has heard nothing for a while.
+              const reminder = request.progressReminderDue?.();
+              if (!reminder) return update;
+              return {
+                ...update,
+                messages: [{ role: "user", content: reminder, timestamp: Date.now() }],
+              };
+            }
             seenSteeringIds.push(...steering.map((item) => item.id));
             for (const item of steering) {
               representedHistoryIds.add(item.messageId);

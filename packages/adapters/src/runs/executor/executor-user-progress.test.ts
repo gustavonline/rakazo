@@ -26,7 +26,11 @@ import {
 import { PEER_NOTHING_NEW_REPLY } from "../assembly/silent-reply.js";
 import type * as RunNotificationsModule from "../lifecycle/run-notifications.js";
 import { notifyRun } from "../lifecycle/run-notifications.js";
-import { userProgressClientNonce } from "../lifecycle/user-progress.js";
+import {
+  NATURAL_PROGRESS_MAX_PER_RUN,
+  NATURAL_PROGRESS_MIN_GAP_MS,
+  userProgressClientNonce,
+} from "../lifecycle/user-progress.js";
 import { createJobReconciler } from "../wakeups/job-reconciler.js";
 import { createRunExecutor } from "./executor.js";
 
@@ -2649,9 +2653,10 @@ describe("the natural turn style (turnAcknowledgement)", () => {
     finalizeRun.mock.calls[0]![0].blocks.filter((block) => block.kind === "text")
       .map((block) => block.text)
       .join("");
-  const updates = (lines: string[]) =>
+  const updates = (lines: string[], apartMs = 0) =>
     async function* (request: AgentRunRequest): AsyncGenerator<AgentRuntimeEvent> {
       for (const [index, message] of lines.entries()) {
+        if (index > 0 && apartMs) vi.setSystemTime(Date.now() + apartMs);
         const executionId = `call-${index}`;
         yield { type: "tool", name: "message_user", args: { message }, executionId };
         await request.executeTool!("message_user", { message }, executionId);
@@ -2671,15 +2676,29 @@ describe("the natural turn style (turnAcknowledgement)", () => {
     expect(finalText(off.finalizeRun)).toBe("All done.");
   });
 
-  it("posts a later message_user line at once, within the per-run cap", async () => {
-    const lines = ["Opening.", "The API changed; switching plan.", "Blocked on a login.", "Four."];
+  it("posts later message_user lines at once when spaced apart, within the per-run cap", async () => {
+    const lines = ["One.", "Two.", "Three.", "Four.", "Five.", "Six.", "Seven."];
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const on = await runTurn("", false, undefined, [], "fyi", {
+        turnAcknowledgement: true,
+        runtime: updates(lines, NATURAL_PROGRESS_MIN_GAP_MS),
+      });
+      expect(sentTexts(on.messages)).toEqual(lines.slice(0, NATURAL_PROGRESS_MAX_PER_RUN));
+    } finally {
+      vi.useRealTimers();
+    }
+    const off = await runTurn("", false, undefined, [], "fyi", { runtime: updates(lines) });
+    expect(sentTexts(off.messages)).toEqual([]);
+  });
+
+  it("holds a later line written within the gap as the working line", async () => {
+    const lines = ["Opening.", "The API changed; switching plan."];
     const on = await runTurn("", false, undefined, [], "fyi", {
       turnAcknowledgement: true,
       runtime: updates(lines),
     });
-    expect(sentTexts(on.messages)).toEqual(lines.slice(0, 3));
-    const off = await runTurn("", false, undefined, [], "fyi", { runtime: updates(lines) });
-    expect(sentTexts(off.messages)).toEqual([]);
+    expect(sentTexts(on.messages)).toEqual(["Opening."]);
   });
 
   it("lets a bot woken by a teammate's message tell the person one line at once", async () => {
@@ -2873,14 +2892,18 @@ describe("the natural turn style (turnAcknowledgement)", () => {
     );
 
     it.each(modes)(
-      "posts two different short lines and keeps a new result (%s)",
-      async (_name, mode) => {
+      "posts two different short lines, spaced by the gap with Natural replies, and keeps a new result (%s)",
+      async (name, mode) => {
         results = [];
         const turn = await runTurn("", false, undefined, [], "fyi", {
           ...options(mode),
           runtime: script([{ read: true }, { line: "Found it." }, { line: "Fixed it." }], "Done."),
         });
-        expect(sentTexts(turn.messages)).toEqual(["Found it.", "Fixed it."]);
+        // With Natural replies a line written right after another waits out the gap as the
+        // working line; a long turn without it posts both, as before.
+        expect(sentTexts(turn.messages)).toEqual(
+          name === "on" ? ["Found it."] : ["Found it.", "Fixed it."],
+        );
         expect(results).toEqual([{ ok: true }, { ok: true }]);
         expect(finalText(turn.finalizeRun)).toBe("Done.");
       },

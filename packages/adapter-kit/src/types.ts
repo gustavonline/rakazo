@@ -839,6 +839,12 @@ export interface AgentRunRequest {
   /** Atomically claim durable user steering at the runtime's next safe turn boundary. */
   claimSteering?: (seenIds: string[]) => Promise<AgentSteeringMessage[]>;
   /**
+   * A reminder for the model alone, due when it has worked a while without a word to the person
+   * and a line it wrote now would be posted. Runtimes ask at each step boundary: Pi before the
+   * next model request, an ACP agent in the next tool result. Undefined when none is due.
+   */
+  progressReminderDue?: () => string | undefined;
+  /**
    * Known run secret values, live for the run. The runtime redacts them from a tool
    * argument that is kept outside the tool call itself (the ask card's detail) before
    * any copy of it is stored, recorded or replayed.
