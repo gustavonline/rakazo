@@ -139,13 +139,14 @@ export async function threadSnapshot(
                   },
                   orderBy: { seq: "asc" },
                 })
-              ).map(
-                (event) =>
-                  peerWorkingLineEvent({
-                    ...event,
-                    payload: (event.payload ?? {}) as Record<string, unknown>,
-                  }) ?? event,
-              )
+              ).flatMap((event) => {
+                // Fail closed: an event the trimmer does not recognise is left out, never sent whole.
+                const line = peerWorkingLineEvent({
+                  ...event,
+                  payload: (event.payload ?? {}) as Record<string, unknown>,
+                });
+                return line ? [line] : [];
+              })
             : [];
         const liveEvents = [...ownLiveEvents, ...peerStepEvents].sort((a, b) => a.seq - b.seq);
         return {
