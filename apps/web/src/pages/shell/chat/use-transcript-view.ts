@@ -146,6 +146,7 @@ export function useTranscriptView({
       workingPlain: workingRuns.length > 0 && workingRuns.every((run) => plainStepsBot(run.botId)),
       plainStepsBot,
       waitingBots,
+      steering: activeSnapshot?.steering,
       // The working line reads every run's live steps, a teammate's included.
       liveMessages: activeSnapshot?.messages,
       memberName: resolveMemberName,

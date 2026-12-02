@@ -756,3 +756,20 @@ it("shows a message sent while the bot works like any other, with no queue label
   expect(container.querySelector('[data-testid="steering-receipt"]')).toBeNull();
   expect(container.querySelector('[data-testid="send-now"]')).toBeNull();
 });
+
+it("marks only a message Stop dropped unread, quietly, and nothing for queued or read ones", () => {
+  const receipts = () => [...container.querySelectorAll('[data-testid="steering-receipt"]')];
+  for (const state of ["queued", "read"] as const) {
+    render({ ...baseProps(history()), steering: [{ messageId: "m4", botId: "bot", state }] });
+    expect(receipts()).toEqual([]);
+  }
+  render({
+    ...baseProps(history()),
+    steering: [{ messageId: "m4", botId: "bot", state: "stopped" as const }],
+  });
+  expect(receipts().map((receipt) => receipt.textContent)).toEqual(["Not read, stopped"]);
+  const text = container.textContent ?? "";
+  for (const label of ["Queued", "Send now", "Busy with other work"]) {
+    expect(text).not.toContain(label);
+  }
+});

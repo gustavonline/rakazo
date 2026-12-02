@@ -6,6 +6,7 @@ import type {
   ComputerReleaseReason,
   LoginFieldInput,
   MessageReaction,
+  SteeringReceipt,
   ThreadMessage,
 } from "@rakazo/contracts";
 import type { ChildBotBlock, FoldedTranscript, RunWait } from "@rakazo/core";
@@ -17,6 +18,7 @@ import {
   liveActivityLine,
   liveMessageComposing,
   liveWorkingStepOf,
+  messageSteeringState,
   peerExchangeLines,
   projectBotMentions,
   projectMessageReactions,
@@ -101,6 +103,7 @@ export const Transcript = memo(function Transcript({
   liveMessages,
   plainStepsBot,
   waitingBots = [],
+  steering,
   userBubble,
   onCallBack,
   onLoadOlder,
@@ -163,6 +166,8 @@ export const Transcript = memo(function Transcript({
   plainStepsBot?: (botId: string | undefined) => boolean;
   /** Runs paused for someone: what each waits for, shown under the transcript below any open card. */
   waitingBots?: Array<RunWait & { bot: GroupAvatarMember }>;
+  /** Messages sent while a bot was busy; only one Stop dropped unread is marked. */
+  steering?: readonly SteeringReceipt[];
   /** Your bubbles take the bot's color in its own chat. */
   userBubble?: { background: string; foreground: string };
   /** Calls the bot back from a missed call in the transcript. */
@@ -808,6 +813,10 @@ export const Transcript = memo(function Transcript({
                         separateAnswers={separateAnswers.get(message.id)}
                         meId={meId}
                         markedUnread={message.id === markedUnreadMessageId}
+                        droppedByStop={
+                          message.role === "user" &&
+                          messageSteeringState(steering, message.id) === "stopped"
+                        }
                         mentions={mentionView.mentions.get(message.id)}
                         pages={pageView.pages.get(message.id)}
                         isPageSuperseded={pageView.isSuperseded}

@@ -99,6 +99,7 @@ export const MessageView = memo(function MessageView({
   onMarkUnread,
   markedUnread = false,
   onReact,
+  droppedByStop = false,
 }: {
   artifactTarget: ArtifactTarget;
   canAnswer: boolean;
@@ -158,6 +159,8 @@ export const MessageView = memo(function MessageView({
   onMarkUnread: (message: ThreadMessage) => void;
   markedUnread?: boolean;
   onReact: (message: ThreadMessage, reaction: MessageReaction) => Promise<void>;
+  /** Sent while the bot worked, then Stop ended the turn before it read this message. */
+  droppedByStop?: boolean;
 }) {
   const { t } = useLingui();
   const isNarration =
@@ -749,6 +752,15 @@ export const MessageView = memo(function MessageView({
           }
           return null;
         })}
+        {droppedByStop ? (
+          <span
+            data-testid="steering-receipt"
+            data-state="stopped"
+            className="px-1 text-label text-muted-foreground"
+          >
+            {t`Not read, stopped`}
+          </span>
+        ) : null}
         {hoverAnchorIndex === -1 ? hoverActions : null}
       </div>
       {pageCards}
