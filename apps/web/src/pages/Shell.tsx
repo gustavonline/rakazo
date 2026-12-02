@@ -472,6 +472,7 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
     computerOpen,
     setComputerOpen,
     openComputer,
+    otherPanel: panel,
   });
   const sidePanel = dock.useDockedComputerToggle({
     docked: docked && !inGroup,

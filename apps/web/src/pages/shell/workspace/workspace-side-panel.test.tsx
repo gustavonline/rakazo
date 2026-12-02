@@ -51,13 +51,16 @@ let api: ReturnType<typeof useWorkspacePanel>;
 let computerOpenNow: boolean;
 let setComputerOpenExternally: (open: boolean) => void;
 
-function Harness({ botId }: { botId: string }) {
+let otherPanelNow: string | null = null;
+
+function Harness({ botId, enabled = true }: { botId: string; enabled?: boolean }) {
   const [computerOpen, setComputerOpen] = useState(false);
   computerOpenNow = computerOpen;
   setComputerOpenExternally = setComputerOpen;
   const panel = useWorkspacePanel({
-    enabled: true,
+    enabled,
     botId,
+    otherPanel: otherPanelNow,
     computerOpen,
     setComputerOpen,
     openComputer: (id: string) => {
@@ -76,8 +79,8 @@ function Harness({ botId }: { botId: string }) {
   ) : null;
 }
 
-function render(botId = "bot-1") {
-  act(() => root.render(<Harness botId={botId} />));
+function render(botId = "bot-1", enabled = true) {
+  act(() => root.render(<Harness botId={botId} enabled={enabled} />));
 }
 
 const q = (selector: string) => container.querySelector<HTMLElement>(selector);
@@ -95,6 +98,7 @@ beforeEach(() => {
   i18n.loadAndActivate({ locale: "en", messages: {} });
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear();
+  otherPanelNow = null;
   openComputer = vi.fn<(id: string) => void>();
   container = document.createElement("div");
   document.body.append(container);
@@ -174,9 +178,48 @@ describe("the tabbed side panel", () => {
     expect(q('[data-testid="workspace-side-panel"]')).not.toBeNull();
     expect(tabIds()).toEqual(["pages", "computer"]);
     expect(q('[data-testid="live-computer"]')).not.toBeNull();
-    // Closed from elsewhere (Escape, a finished takeover) while in front, it takes the panel along.
+    // Closed from elsewhere (Escape, a finished takeover) while in front, the tab beside it
+    // comes to the front and the panel stays (Fable M6).
+    act(() => setComputerOpenExternally(false));
+    expect(q('[data-testid="workspace-side-panel"]')).not.toBeNull();
+    expect(api.tabs.active).toBe("pages");
+    expect(tabIds()).toEqual(["pages", "computer"]);
+  });
+
+  it("keeps a web page loaded when the computer closes from elsewhere, and closes alone (M6)", () => {
+    render();
+    act(() => api.toggle());
+    act(() => api.openSurface("web", "example.com"));
+    const frame = q('[data-testid="workspace-web-frame"]');
+    click(q('[data-testid="workspace-tab-computer"] [role="tab"]'));
+    expect(computerOpenNow).toBe(true);
+    act(() => setComputerOpenExternally(false));
+    expect(api.tabs.active).toBe("web-1");
+    expect(q('[data-testid="workspace-web-frame"]')).toBe(frame);
+    // With the Computer tab alone, closing the computer still closes the panel.
+    click(q('[data-testid="workspace-tab-web-1"] button[aria-label^="Close"]'));
+    expect(tabIds()).toEqual(["computer"]);
+    click(q('[data-testid="workspace-tab-computer"] [role="tab"]'));
     act(() => setComputerOpenExternally(false));
     expect(q('[data-testid="workspace-side-panel"]')).toBeNull();
+  });
+
+  it("closes when another right panel opens, so that panel is never hidden behind it (M5)", () => {
+    render();
+    act(() => api.toggle());
+    expect(computerOpenNow).toBe(true);
+    otherPanelNow = "settings";
+    render();
+    expect(q('[data-testid="workspace-side-panel"]')).toBeNull();
+    expect(computerOpenNow).toBe(false);
+    // Opening the side panel again while that panel stays set works as before.
+    act(() => api.toggle());
+    expect(q('[data-testid="workspace-side-panel"]')).not.toBeNull();
+  });
+
+  it("keeps nothing in this browser while the lab is off", () => {
+    render("bot-1", false);
+    expect(localStorage.getItem(workspaceStorageKey("bot-1"))).toBeNull();
   });
 
   it("toggles full view from its bar, and Escape leaves it unless the person is typing", () => {

@@ -50,8 +50,10 @@ export function useWorkspacePanel(input: {
   computerOpen: boolean;
   setComputerOpen: (open: boolean) => void;
   openComputer: (botId: string) => unknown;
+  /** The shell's other right panel (settings, routines, pages…); opening one closes this panel. */
+  otherPanel?: string | null;
 }) {
-  const { enabled, botId, computerOpen, setComputerOpen, openComputer } = input;
+  const { enabled, botId, computerOpen, setComputerOpen, openComputer, otherPanel = null } = input;
   const [store, setStore] = useState<Store>(() => storeFor(botId));
   let current = store;
   if (store.botId !== botId) {
@@ -60,11 +62,13 @@ export function useWorkspacePanel(input: {
   }
 
   useEffect(() => {
-    if (store.botId) writeWorkspaceTabs(store.botId, store.tabs);
-  }, [store.botId, store.tabs]);
+    // With the lab off nothing is kept for a bot the person only visited.
+    if (enabled && store.botId) writeWorkspaceTabs(store.botId, store.tabs);
+  }, [enabled, store.botId, store.tabs]);
 
-  // Follows the computer: opened from anywhere, it shows in its tab; closed from anywhere while
-  // its tab is in front (Escape, a finished takeover), the panel closes with it, as before.
+  // Follows the computer: opened from anywhere, it shows in its tab. Closed from anywhere while
+  // its tab is in front (Escape, a finished takeover), the panel moves to the tab beside it, so
+  // open web pages stay loaded; with no other tab the panel closes, as before.
   const wasComputerOpen = useRef(computerOpen);
   useEffect(() => {
     const was = wasComputerOpen.current;
@@ -73,9 +77,24 @@ export function useWorkspacePanel(input: {
     setStore((s) => {
       if (s.botId !== botId) return s;
       if (computerOpen) return { ...s, open: true, tabs: openWorkspaceTab(s.tabs, "computer") };
-      return s.open && s.tabs.active === "computer" ? { ...s, open: false, fullView: false } : s;
+      if (!s.open || s.tabs.active !== "computer") return s;
+      const beside = closeWorkspaceTab(s.tabs, "computer").active;
+      return beside
+        ? { ...s, tabs: activateWorkspaceTab(s.tabs, beside) }
+        : { ...s, open: false, fullView: false };
     });
   }, [computerOpen, enabled, botId]);
+
+  // Another right panel opened (bot settings, routines, a new group…): it takes the place, so it
+  // is never hidden behind this one.
+  const lastOtherPanel = useRef(otherPanel);
+  useEffect(() => {
+    const was = lastOtherPanel.current;
+    lastOtherPanel.current = otherPanel;
+    if (!enabled || otherPanel === null || otherPanel === was || !store.open) return;
+    setStore((s) => ({ ...s, open: false, fullView: false }));
+    if (computerOpen) setComputerOpen(false);
+  }, [enabled, otherPanel, store.open, computerOpen, setComputerOpen]);
 
   // Escape leaves full view before anything else hears it, unless the person is typing.
   useEventListener(
