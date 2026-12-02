@@ -23,6 +23,7 @@ import {
   naturalTurnApplies,
   progressReminderPrompt,
   runAllowsSilentEmpty,
+  runPostsStepNarration,
   runPromotesMidTurnNarration,
 } from "../assembly/run-replies.prompt.js";
 import {
@@ -278,7 +279,7 @@ export async function publishInterimMessage(ctx: RunContext, text: string, markU
 
 /** Whether text written before a step may be posted as an interim message at all. */
 export function narrationBecomesMessages(ctx: RunContext) {
-  return ctx.replyMode === "chat" && runPromotesMidTurnNarration(ctx.run.trigger);
+  return ctx.replyMode === "chat" && runPostsStepNarration(ctx.run.trigger);
 }
 
 /**
@@ -430,7 +431,7 @@ export async function publishMidTurnNarration(
     (canPublishDurableNarration(ctx) ||
       (openingLine && naturalOpeningLineDue(ctx, text, narrationBefore)) ||
       (openingLine && naturalBeatDue(ctx, text)) ||
-      (beforeConnectCard && narrationBecomesMessages(ctx)))
+      (beforeConnectCard && ctx.replyMode === "chat" && promotes))
   ) {
     reply.workingNotes.length = 0;
     reply.narrationStatusShowing = false;

@@ -4,6 +4,7 @@ import {
   messagesModeReplyGuidance,
   naturalSilenceByChoice,
   progressReminderPrompt,
+  runPostsStepNarration,
   runPromotesMidTurnNarration,
   runReplyGuidance,
   TEAMMATE_RELAY_GUIDANCE,
@@ -106,7 +107,9 @@ describe("Natural replies beats and rhythm", () => {
     expect(HELPER_RESULT_RELAY_GUIDANCE).toContain(
       "your entire final reply is exactly NO_RESPONSE",
     );
-    expect(runPromotesMidTurnNarration("helper_result")).toBe(false);
+    expect(runPostsStepNarration("helper_result")).toBe(false);
+    // Text before a question, a card or a failure still reaches the person (M2).
+    expect(runPromotesMidTurnNarration("helper_result")).toBe(true);
   });
 
   it("names which runs may end silent by choice", () => {

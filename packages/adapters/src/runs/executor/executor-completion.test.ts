@@ -11,6 +11,7 @@ import {
   REACTION_SILENT_REPLY_GUIDANCE,
   ROUTINE_SILENT_REPLY_GUIDANCE,
   runAllowsSilentEmpty,
+  runPostsStepNarration,
   runPromotesMidTurnNarration,
   runReplyGuidance,
   runReplyMode,
@@ -655,8 +656,12 @@ describe("runPromotesMidTurnNarration", () => {
     expect(runPromotesMidTurnNarration("bot_message")).toBe(false);
   });
 
-  it("drops mid-turn narration when a background helper's result wakes the bot (C3)", () => {
-    expect(runPromotesMidTurnNarration("helper_result")).toBe(false);
+  it("never posts step narration as messages when a background helper's result wakes the bot (C3)", () => {
+    expect(runPostsStepNarration("helper_result")).toBe(false);
+    expect(runPostsStepNarration("user")).toBe(true);
+    expect(runPostsStepNarration("bot_message")).toBe(false);
+    // Its text still reaches the person ahead of a question, a card or a failure (M2).
+    expect(runPromotesMidTurnNarration("helper_result")).toBe(true);
   });
 });
 

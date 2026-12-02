@@ -43,8 +43,10 @@ import {
   naturalSilenceByChoice,
   runAllowsSilentEmpty,
   TOOL_STEPS_WITHOUT_RESPONSE,
+  turnAcknowledgementApplies,
 } from "../assembly/run-replies.prompt.js";
 import {
+  isExactNoResponse,
   isNoResponseReply,
   isPlaceholderReply,
   peerReplyWithoutSentinel,
@@ -356,6 +358,27 @@ function dropShownParagraphs(ctx: RunContext): boolean {
   return hadText && !reply.assembled.trim();
 }
 
+/**
+ * A Natural turn a person waits on that ends on the exact sentinel although no line reached them,
+ * while a held-back line exists to show instead (comms audit M1).
+ */
+function heldLineReplacesSentinel(ctx: RunContext): boolean {
+  const { run } = ctx;
+  const { reply } = ctx.state;
+  const held = reply.lastDiscardedMidTurnNarration.trim();
+  return (
+    ctx.bot.turnAcknowledgement === true &&
+    turnAcknowledgementApplies(run.trigger, true) &&
+    !reply.publishedMidTurnUserMessage &&
+    !ctx.state.handedOff &&
+    !ctx.allowSilentEmptyRun &&
+    !ctx.groupReplyOptional &&
+    isNoResponseReply(reply.assembled, reply.messageSegments) &&
+    (reply.workingNotes.some((note) => !isExactNoResponse(note)) ||
+      (held !== "" && !isExactNoResponse(held)))
+  );
+}
+
 /** The reply the run finalizes with, after silence, fallbacks and redaction. */
 async function finalReply(ctx: RunContext) {
   const { run } = ctx;
@@ -364,6 +387,17 @@ async function finalReply(ctx: RunContext) {
   // model supplies none, unless it chose silence or its last interim message already says it.
   // Persisting peer results here also lets outcome delivery retry after completion.
   recordExplicitNoResponse(reply, reply.lastDiscardedMidTurnNarration);
+  if (heldLineReplacesSentinel(ctx)) {
+    // The model ended on NO_RESPONSE trusting its opening line, but that line was held back (two
+    // lines, too long, a voice call...). The person gets the held line, never the bare token.
+    reply.explicitNoResponse = false;
+    reply.assembled = "";
+    reply.currentTextSegment = "";
+    reply.textSinceLastStep = "";
+    reply.messageSegments = reply.messageSegments.filter(
+      (block) => block.kind !== "text" || !isExactNoResponse(block.text),
+    );
+  }
   // When nothing follows the last step, the notes since the last interim message are the reply.
   // Messages mode keeps only the latest one; the earlier ones were private working.
   const fallbackNotes =

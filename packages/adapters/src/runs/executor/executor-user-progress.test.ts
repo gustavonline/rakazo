@@ -3146,4 +3146,34 @@ describe("Natural replies: silence by choice (comms audit C1-C3)", () => {
     expect(result.messages.map((message) => textOf(message.blocks))).toEqual([opening]);
     expect(call.blocks).toEqual([]);
   });
+
+  it("posts a helper-result run's text ahead of its question, never dropping it (C3, M2)", async () => {
+    const summary = "Review found two issues: the cache key and the retry delay.";
+    const { messages, pauseRunForInput } = await runTurn("", false, undefined, [], "request", {
+      trigger: "helper_result",
+      turnAcknowledgement: true,
+      runtimeEvents: [
+        { type: "text", text: summary },
+        { type: "tool", name: "ask_user", args: {}, executionId: "ask-1" },
+        { type: "ask", text: "Fix both?", actions: [{ id: "choice-1", label: "Yes" }] },
+      ],
+    });
+    expect(messages.map((message) => textOf(message.blocks))).toEqual([summary]);
+    expect(pauseRunForInput).toHaveBeenCalledOnce();
+  });
+
+  it("shows the held opening line, never the sentinel, when that line was not posted (C2, M1)", async () => {
+    // Two lines are never posted as an opening line, so the model's NO_RESPONSE must not stand.
+    const opening = "Starting Fable's review of the branch.\nIt reports back to me.";
+    const result = await runTurn("NO_RESPONSE", false, [opening], [], "fyi", {
+      turnAcknowledgement: true,
+    });
+    const call = result.finalizeRun.mock.calls[0]![0];
+    expect(result.finalizeRun).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: "completed" }),
+    );
+    expect(result.messages).toEqual([]);
+    expect(textOf(call.blocks)).toBe(opening);
+    expect(textOf(call.blocks)).not.toContain("NO_RESPONSE");
+  });
 });

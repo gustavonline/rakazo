@@ -132,8 +132,9 @@ export function runAllowsSilentEmpty(trigger: string): boolean {
 }
 
 /**
- * Whether text written before a tool call may become a durable mid-turn chat bubble.
- * Routine, webhook, bot-to-bot and helper-result runs hold it back, using the last segment as the final reply
+ * Whether text written before a tool call is the person's to see: held as notes, posted ahead of
+ * a question, an approval card or a failure, and shown as the working line.
+ * Routine, webhook and bot-to-bot runs hold it back, using the last segment as the final reply
  * only when the model supplies none and has not explicitly chosen silence.
  * Background runs never promote it.
  */
@@ -142,9 +143,17 @@ export function runPromotesMidTurnNarration(trigger: string): boolean {
     trigger !== "routine" &&
     trigger !== "webhook" &&
     trigger !== "bot_message" &&
-    trigger !== HELPER_RESULT_TRIGGER &&
     !isBackgroundRunTrigger(trigger)
   );
+}
+
+/**
+ * Whether that text may also be posted between steps as its own chat message. A background
+ * helper's result never does (comms audit C3); its text still reaches the person ahead of a
+ * question, a card or a failure, and as the final reply.
+ */
+export function runPostsStepNarration(trigger: string): boolean {
+  return runPromotesMidTurnNarration(trigger) && trigger !== HELPER_RESULT_TRIGGER;
 }
 
 export const TICKET_SILENT_REPLY_GUIDANCE =
