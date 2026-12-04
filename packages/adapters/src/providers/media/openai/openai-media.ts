@@ -9,6 +9,7 @@ import { MediaGenerationError } from "@rakazo/adapter-kit";
 import {
   checkMediaModelId,
   mediaBaseUrl,
+  requestImagesApiEdit,
   requestImagesApiImage,
 } from "../../../media/images-api.js";
 import { UNKNOWN_MODEL_PRICES } from "../../../media/media-generation-provider.js";
@@ -41,9 +42,10 @@ export const OPENAI_IMAGE_MODELS = [
  */
 export class OpenAIMediaGenerationProvider implements MediaGenerationProvider {
   readonly id = "openai";
-  readonly capabilities = { images: true, video: false, offline: false };
+  readonly capabilities;
   readonly prices;
   private readonly endpoint: string;
+  private readonly editsEndpoint: string;
   constructor(
     private readonly options: {
       apiKey: string;
@@ -54,32 +56,52 @@ export class OpenAIMediaGenerationProvider implements MediaGenerationProvider {
     },
   ) {
     this.endpoint = `${mediaBaseUrl(options.baseUrl ?? API)}/images/generations`;
+    this.editsEndpoint = `${mediaBaseUrl(options.baseUrl ?? API)}/images/edits`;
     checkMediaModelId(options.imageModel);
+    this.capabilities = {
+      images: true,
+      video: false,
+      offline: false,
+      ...(options.imageModel.startsWith("gpt-image") ? { referenceImages: true as const } : {}),
+    };
     this.prices = {
       imageMicros: MODELS.get(options.imageModel)?.imageMicros ?? UNKNOWN_MODEL_PRICES.imageMicros,
       videoMicros: 0,
     };
   }
   generateImage(input: MediaGenerationInput, context: AdapterContext): Promise<GeneratedMedia> {
+    const costMicros = (usage: { input_tokens?: number; output_tokens?: number }) => {
+      const rates = MODELS.get(this.options.imageModel);
+      // A partial count would undercharge, so the image is then charged at its saved price.
+      if (
+        !rates?.outputToken ||
+        usage.input_tokens === undefined ||
+        usage.output_tokens === undefined
+      )
+        return undefined;
+      return usage.input_tokens * (rates.textToken ?? 0) + usage.output_tokens * rates.outputToken;
+    };
+    if (input.referenceImages?.length) {
+      if (!this.capabilities.referenceImages) throw new MediaGenerationError("unsupported");
+      return requestImagesApiEdit(
+        {
+          ...this.options,
+          endpoint: this.editsEndpoint,
+          model: this.options.imageModel,
+          prompt: input.prompt,
+          referenceImages: input.referenceImages,
+          costMicros,
+        },
+        context,
+      );
+    }
     return requestImagesApiImage(
       {
         ...this.options,
         endpoint: this.endpoint,
         model: this.options.imageModel,
-        ...input,
-        costMicros: (usage) => {
-          const rates = MODELS.get(this.options.imageModel);
-          // A partial count would undercharge, so the image is then charged at its saved price.
-          if (
-            !rates?.outputToken ||
-            usage.input_tokens === undefined ||
-            usage.output_tokens === undefined
-          )
-            return undefined;
-          return (
-            usage.input_tokens * (rates.textToken ?? 0) + usage.output_tokens * rates.outputToken
-          );
-        },
+        prompt: input.prompt,
+        costMicros,
       },
       context,
     );

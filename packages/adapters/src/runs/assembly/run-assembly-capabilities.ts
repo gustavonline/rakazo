@@ -29,6 +29,8 @@ import { resolveComputerRunModel } from "../../computers/computer-model-settings
 import { checkpointRunComputerWorkspace } from "../../computers/computer-workspace.js";
 import { sandboxKindCapabilities } from "../../computers/sandbox/sandbox-kind-capabilities.js";
 import { teamWorkspaceInstruction } from "../../computers/screens/computer-support.prompt.js";
+import { generateImageTool } from "../../media/media-image-tool.js";
+import { readMediaGenerationLimits } from "../../media/media-limits.js";
 import type { RunMediaSources } from "../../media/media-sources.js";
 import { approvedModelCreditOffering } from "../../model-credits/offerings.js";
 import { resolveDeploymentModel } from "../../models/deployment-model.js";
@@ -826,10 +828,16 @@ export async function selectRunTools(
   ].reduce<string>(appendOutsideText, "");
   // The creation intro only asks what the bot is for (see selectBuiltinToolsForRun),
   // so it gets no connector tools either.
+  const mediaLimits = readMediaGenerationLimits();
+  const personalizedBuiltins = strategicBuiltins.map((tool) =>
+    tool.name === "generate_image"
+      ? generateImageTool({ providers: parts.media.imageProviders, limits: mediaLimits })
+      : tool,
+  );
   const tools =
     run.trigger === "created"
-      ? strategicBuiltins
-      : [...strategicBuiltins, ...strategicConnectorTools];
+      ? personalizedBuiltins
+      : [...personalizedBuiltins, ...strategicConnectorTools];
   // Reasons come from the bot's own settings, not the handoff_to_bot entry added above.
   const unavailableToolReasons = unavailableBuiltinToolReasons(
     {
@@ -851,7 +859,7 @@ export async function selectRunTools(
   return {
     teammates,
     myChatsAllowed,
-    strategicBuiltins,
+    strategicBuiltins: personalizedBuiltins,
     connectorTools,
     trustLoaders,
     searchResultUrls,

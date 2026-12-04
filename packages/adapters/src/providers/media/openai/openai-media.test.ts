@@ -1,4 +1,5 @@
 import type { AdapterContext } from "@rakazo/adapter-kit";
+import { MediaGenerationError } from "@rakazo/adapter-kit";
 import { ATTACHMENT_MAX_BASE64_LENGTH, ATTACHMENT_MAX_BYTES } from "@rakazo/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { OpenAIMediaGenerationProvider } from "./openai-media.js";
@@ -82,6 +83,41 @@ describe("images API media generation", () => {
     expect(await provider.generateImage({ prompt: "draw" }, context)).not.toHaveProperty(
       "costMicros",
     );
+  });
+  it("edits a gpt-image model from reference images and refuses them otherwise", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(json(image(PNG)));
+    const provider = new OpenAIMediaGenerationProvider({
+      apiKey: "fake-key",
+      imageModel: "gpt-image-2",
+      fetch,
+    });
+    expect(provider.capabilities.referenceImages).toBe(true);
+    await provider.generateImage(
+      {
+        prompt: " draw ",
+        referenceImages: [{ bytes: new Uint8Array(PNG), mimeType: "image/png" }],
+      },
+      context,
+    );
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(url).toBe("https://api.openai.com/v1/images/edits");
+    expect(init?.body).toBeInstanceOf(FormData);
+    const form = init?.body as FormData;
+    expect(form.get("model")).toBe("gpt-image-2");
+    expect(form.get("prompt")).toBe("draw");
+    expect(form.getAll("image")).toHaveLength(1);
+    const plain = setup(json(image(PNG)));
+    expect(plain.provider.capabilities.referenceImages).toBeUndefined();
+    expect(() =>
+      plain.provider.generateImage(
+        {
+          prompt: "draw",
+          referenceImages: [{ bytes: new Uint8Array(PNG), mimeType: "image/png" }],
+        },
+        context,
+      ),
+    ).toThrow(MediaGenerationError);
+    expect(plain.fetch).not.toHaveBeenCalled();
   });
   it("defaults to the vendor endpoint", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(json(image(PNG)));
